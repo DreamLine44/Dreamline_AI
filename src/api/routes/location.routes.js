@@ -1,0 +1,157 @@
+import { Router } from "express";
+import { AppError } from "../../core/errors/AppError.js";
+import { requireAuth } from "../../auth/auth.middleware.js";
+import { asyncHandler } from "../../core/middleware/asyncHandler.js";
+import { createRateLimiter } from "../../core/middleware/rateLimit.js";
+import { LOCATION_MAX_AGE_MS, NEARBY_MAX_ACCURACY_METERS } from "../../location/locationQuality.js";
+import { nearbyPlaceCategories, nearbyPlaceRadii } from "../../location/openStreetMapPlaces.js";
+
+const COORDINATE_KEYS = new Set(["latitude", "longitude"]);
+const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise"]);
+const NEARBY_KEYS = new Set([...COORDINATE_KEYS, "accuracy", "timestamp", "category", "radiusMeters"]);
+
+export function createLocationRouter({
+  authenticate = requireAuth,
+  resolveWeather = (req) => req.app.locals.openWeather,
+  resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
+  resolvePlaces = (req) => req.app.locals.nearbyPlaces ?? req.app.locals.openStreetMapPlaces
+} = {}) {
+  const router = Router();
+  const weatherLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    message: "Local weather checks are limited to 10 per hour to control provider usage.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
+  const placesLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    message: "Nearby place searches are limited to 5 per hour to avoid overloading the public map service.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
+  const geocodeLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    message: "Location lookups are limited to 5 per hour per account.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
+  const forecastLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    message: "Weather forecasts are limited to 5 per hour to control provider usage.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
+
+  router.get("/nearby-provider", authenticate, (req, res) => {
+    const service = resolvePlaces(req);
+    res.status(200).json({
+      success: true,
+      data: { provider: service?.provider ?? "openstreetmap" }
+    });
+  });
+
+  router.post("/forecast", authenticate, forecastLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (
+      Object.keys(body).some((key) => !COORDINATE_KEYS.has(key)) ||
+      typeof body.latitude !== "number" || !Number.isFinite(body.latitude) ||
+      body.latitude < -90 || body.latitude > 90 ||
+      typeof body.longitude !== "number" || !Number.isFinite(body.longitude) ||
+      body.longitude < -180 || body.longitude > 180
+    ) {
+      throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
+    }
+    const service = resolveWeather(req);
+    if (!service?.configured) {
+      throw new AppError("Local weather is not configured. Add OPENWEATHER_API_KEY to the server environment.", 503, "WEATHER_UNAVAILABLE");
+    }
+    res.status(200).json({
+      success: true,
+      data: await service.forecast({ latitude: body.latitude, longitude: body.longitude })
+    });
+  }));
+  router.post("/reverse-geocode", authenticate, geocodeLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (
+      Object.keys(body).some((key) => !GEOCODE_KEYS.has(key)) ||
+      typeof body.latitude !== "number" || !Number.isFinite(body.latitude) ||
+      body.latitude < -90 || body.latitude > 90 ||
+      typeof body.longitude !== "number" || !Number.isFinite(body.longitude) ||
+      body.longitude < -180 || body.longitude > 180 ||
+      (body.precise !== undefined && typeof body.precise !== "boolean")
+    ) {
+      throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
+    }
+
+    const service = resolveGeocoder(req);
+    if (!service) throw new AppError("Location lookup is not available.", 503, "REVERSE_GEOCODE_UNAVAILABLE");
+    const result = await service.reverseGeocode({
+      latitude: body.latitude,
+      longitude: body.longitude,
+      precise: body.precise ?? false
+    });
+    res.status(200).json({ success: true, data: result });
+  }));
+
+  router.post("/weather", authenticate, weatherLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (
+      Object.keys(body).some((key) => !COORDINATE_KEYS.has(key)) ||
+      typeof body.latitude !== "number" || !Number.isFinite(body.latitude) ||
+      body.latitude < -90 || body.latitude > 90 ||
+      typeof body.longitude !== "number" || !Number.isFinite(body.longitude) ||
+      body.longitude < -180 || body.longitude > 180
+    ) {
+      throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
+    }
+
+    const service = resolveWeather(req);
+    if (!service?.configured) {
+      throw new AppError("Local weather is not configured. Add OPENWEATHER_API_KEY to the server environment.", 503, "WEATHER_UNAVAILABLE");
+    }
+
+    const weather = await service.currentWeather({
+      latitude: body.latitude,
+      longitude: body.longitude
+    });
+    res.status(200).json({ success: true, data: weather });
+  }));
+
+  router.post("/nearby", authenticate, placesLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (
+      Object.keys(body).some((key) => !NEARBY_KEYS.has(key)) ||
+      typeof body.latitude !== "number" || !Number.isFinite(body.latitude) ||
+      body.latitude < -90 || body.latitude > 90 ||
+      typeof body.longitude !== "number" || !Number.isFinite(body.longitude) ||
+      body.longitude < -180 || body.longitude > 180 ||
+      typeof body.accuracy !== "number" || !Number.isFinite(body.accuracy) || body.accuracy <= 0 ||
+      typeof body.timestamp !== "string" || !Number.isFinite(Date.parse(body.timestamp)) ||
+      typeof body.category !== "string" || !Object.hasOwn(nearbyPlaceCategories, body.category) ||
+      (body.radiusMeters !== undefined && !nearbyPlaceRadii.includes(body.radiusMeters))
+    ) {
+      throw new AppError("Provide a fresh device location with accuracy, a supported category, and a valid radius.", 400, "INVALID_NEARBY_SEARCH");
+    }
+    const locationAge = Date.now() - Date.parse(body.timestamp);
+    if (locationAge < -60_000 || locationAge > LOCATION_MAX_AGE_MS) {
+      throw new AppError("The device location is stale. Update it and try again.", 400, "STALE_LOCATION_CONTEXT");
+    }
+    if (body.accuracy > NEARBY_MAX_ACCURACY_METERS) {
+      throw new AppError(`Nearby search requires a device-reported accuracy of ±${NEARBY_MAX_ACCURACY_METERS} m or better. Your current reading is ±${Math.round(body.accuracy)} m.`, 422, "LOCATION_TOO_IMPRECISE");
+    }
+
+    const service = resolvePlaces(req);
+    if (!service) throw new AppError("Nearby places are not available.", 503, "NEARBY_SEARCH_UNAVAILABLE");
+    const result = await service.searchNearby({
+      latitude: body.latitude,
+      longitude: body.longitude,
+      category: body.category,
+      radiusMeters: body.radiusMeters ?? 2000
+    });
+    res.status(200).json({ success: true, data: result });
+  }));
+
+  return router;
+}
+
+export default createLocationRouter();

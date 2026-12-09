@@ -1,0 +1,416 @@
+import "../helpers/setupEnv.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AppError } from "../../src/core/errors/AppError.js";
+import { InternetIntelligenceService } from "../../src/research/InternetIntelligence.js";
+
+const source = { title: "Authoritative source", url: "https://example.com/article", content: "Evidence." };
+
+test("webSearch delegates through the configured provider and identifies its source", async () => {
+  const abortController = new AbortController();
+  let received;
+  const provider = {
+    id: "example",
+    displayName: "Example Search",
+    configured: true,
+    async search(query, options) {
+      received = { query, options };
+      return { query, sources: [source] };
+    }
+  };
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [provider],
+    defaultWebSearchProvider: "example"
+  });
+
+  const result = await internet.webSearch("find a source", { signal: abortController.signal });
+
+  assert.equal(internet.configured, true);
+  assert.equal(internet.providerName, "Example Search");
+  assert.equal(received.query, "find a source");
+  assert.equal(received.options.signal, abortController.signal);
+  assert.deepEqual(result, { provider: "example", query: "find a source", sources: [source] });
+});
+
+test("automatic web search rotates across configured providers, including when the default is unconfigured", async () => {
+  const calls = [];
+  const provider = (id, configured) => ({
+    id,
+    displayName: id.toUpperCase(),
+    configured,
+    async search(query) {
+      calls.push(id);
+      return { query, sources: [{ ...source, url: `https://${id}.example/article` }] };
+    }
+  });
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [
+      provider("tavily", false),
+      provider("exa", true),
+      provider("brave", true)
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  assert.equal(internet.configured, true);
+  assert.equal(internet.providerName, "Automatic search (EXA, BRAVE)");
+  assert.deepEqual([
+    (await internet.webSearch("first")).provider,
+    (await internet.webSearch("second")).provider,
+    (await internet.webSearch("third")).provider,
+    (await internet.webSearch("fourth")).provider
+  ], ["exa", "brave", "exa", "brave"]);
+  assert.deepEqual(calls, ["exa", "brave", "exa", "brave"]);
+});
+
+test("automatic search falls back on provider quota errors and cools down that provider", async () => {
+  let now = 1_000;
+  let tavilyCalls = 0;
+  let exaCalls = 0;
+  const internet = new InternetIntelligenceService({
+    now: () => now,
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search(query) {
+          tavilyCalls += 1;
+          if (tavilyCalls === 1) throw new AppError("Quota exceeded.", 429, "TAVILY_QUOTA_EXCEEDED");
+          return { query, sources: [source] };
+        }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search(query) {
+          exaCalls += 1;
+          return { query, sources: [{ ...source, url: "https://exa.example/article" }] };
+        }
+      }
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  assert.equal((await internet.webSearch("first")).provider, "exa");
+  assert.equal((await internet.webSearch("second")).provider, "exa");
+  assert.equal(tavilyCalls, 1);
+  assert.equal(exaCalls, 2);
+
+  now += 5 * 60_000;
+  assert.equal((await internet.webSearch("after cooldown")).provider, "tavily");
+  assert.equal(tavilyCalls, 2);
+});
+
+test("web-search failover logs provider failures without recording query contents", async () => {
+  const warnings = [];
+  const internet = new InternetIntelligenceService({
+    logger: { warn(event, metadata) { warnings.push({ event, metadata }); } },
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search() { throw new AppError("Provider timed out.", 504, "RESEARCH_TIMEOUT"); }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search(query) { return { query, sources: [source] }; }
+      }
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  assert.equal((await internet.webSearch("private query text")).provider, "exa");
+  assert.deepEqual(warnings, [{
+    event: "web_search_provider_failed",
+    metadata: {
+      providerId: "tavily",
+      errorCode: "RESEARCH_TIMEOUT",
+      cooldownMs: 30_000,
+      fallbackProviderId: "exa"
+    }
+  }]);
+  assert.equal(JSON.stringify(warnings).includes("private query text"), false);
+});
+
+test("automatic search tries another provider when the first has no usable sources", async () => {
+  const calls = [];
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search(query) {
+          calls.push("tavily");
+          return { query, sources: [{ title: "Empty", url: "https://empty.example", content: " " }] };
+        }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search(query) {
+          calls.push("exa");
+          return { query, sources: [source] };
+        }
+      }
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  const result = await internet.webSearch("find evidence");
+  assert.equal(result.provider, "exa");
+  assert.deepEqual(calls, ["tavily", "exa"]);
+});
+
+test("an explicitly selected search provider is not silently replaced", async () => {
+  let fallbackCalled = false;
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search() { throw new AppError("Rate limited.", 429, "TAVILY_RATE_LIMITED"); }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search(query) {
+          fallbackCalled = true;
+          return { query, sources: [source] };
+        }
+      }
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  await assert.rejects(() => internet.webSearch("query", { providerId: "tavily" }), {
+    code: "TAVILY_RATE_LIMITED"
+  });
+  assert.equal(fallbackCalled, false);
+});
+
+test("webSearch rejects invalid provider results instead of returning malformed citations", async () => {
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{
+      id: "example",
+      configured: true,
+      async search(query) {
+        return { query, sources: [{ ...source, url: "http://example.com/article" }] };
+      }
+    }],
+    defaultWebSearchProvider: "example"
+  });
+
+  await assert.rejects(() => internet.webSearch("find a source"), {
+    code: "WEB_SEARCH_INVALID_RESPONSE",
+    statusCode: 502
+  });
+});
+
+test("webSearch providers require unique identifiers and an explicit default", () => {
+  const provider = { id: "example", async search() {} };
+  assert.throws(() => new InternetIntelligenceService({ webSearchProviders: [provider, provider] }), /registered more than once/);
+  assert.throws(() => new InternetIntelligenceService({ webSearchProviders: [provider], defaultWebSearchProvider: "missing" }), /not registered/);
+});
+
+test("deep research is optional and delegates separately from web search when configured", async () => {
+  const provider = {
+    id: "tavily",
+    configured: true,
+    async createTask(input, options) {
+      return { requestId: `${input}:${options.model}`, status: "pending" };
+    },
+    async getTask(requestId) {
+      return { status: "completed", report: requestId };
+    }
+  };
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{ id: "tavily", async search(query) { return { query, sources: [] }; } }],
+    deepResearchProviders: [provider]
+  });
+
+  assert.equal(internet.deepResearchConfigured, true);
+  assert.deepEqual(await internet.startDeepResearch("compare", { model: "mini" }), {
+    requestId: "compare:mini",
+    status: "pending"
+  });
+  assert.deepEqual(await internet.getDeepResearchTask("task-1"), { status: "completed", report: "task-1" });
+});
+
+test("semantic search uses its configured provider without changing default web search", async () => {
+  const calls = [];
+  const makeProvider = (id) => ({
+    id,
+    configured: true,
+    async search(query) {
+      calls.push(id);
+      return { query, sources: [{ ...source, url: `https://${id}.example/article` }] };
+    }
+  });
+
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [makeProvider("tavily"), makeProvider("exa")],
+    semanticSearchProvider: "exa"
+  });
+
+  assert.equal((await internet.webSearch("latest news")).provider, "tavily");
+  assert.equal((await internet.semanticSearch("research papers about RAG")).provider, "exa");
+  assert.deepEqual(calls, ["tavily", "exa"]);
+  assert.deepEqual(internet.providerStatuses, [
+    { id: "tavily", name: "tavily", configured: true },
+    { id: "exa", name: "exa", configured: true }
+  ]);
+});
+
+test("webSearch deduplicates canonical HTTPS sources and keeps valid publication dates", async () => {
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{
+      id: "example",
+      configured: true,
+      async search(query) {
+        return {
+          query,
+          sources: [
+            { ...source, url: "https://EXAMPLE.com/article#first", publishedAt: "2025-02-01" },
+            { ...source, url: "https://example.com/article#duplicate" },
+            { ...source, url: "https://example.com/other", publishedAt: "not a date" }
+          ]
+        };
+      }
+    }],
+    defaultWebSearchProvider: "example"
+  });
+
+  const result = await internet.webSearch("find a source");
+  assert.deepEqual(result.sources, [
+    { ...source, url: "https://example.com/article", publishedAt: "2025-02-01T00:00:00.000Z" },
+    { ...source, url: "https://example.com/other" }
+  ]);
+});
+
+test("webSearch discards source entries without extractable evidence", async () => {
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{
+      id: "example",
+      configured: true,
+      async search(query) {
+        return {
+          query,
+          sources: [
+            { ...source, content: "  " },
+            { ...source, url: "https://example.com/evidence", content: "Relevant evidence." }
+          ]
+        };
+      }
+    }],
+    defaultWebSearchProvider: "example"
+  });
+
+  const result = await internet.webSearch("find evidence");
+  assert.deepEqual(result.sources.map(({ url }) => url), ["https://example.com/evidence"]);
+});
+
+test("website extraction delegates to its configured provider and rejects malformed results", async () => {
+  const abortController = new AbortController();
+  const provider = {
+    id: "firecrawl",
+    configured: true,
+    async extractWebsite(url, options) {
+      assert.equal(url, "https://example.com");
+      assert.equal(options.signal, abortController.signal);
+      return {
+        provider: "firecrawl",
+        source: { url: "https://example.com", title: null },
+        content: "Extracted page.",
+        extractedAt: "2025-01-01T00:00:00.000Z"
+      };
+    }
+  };
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{ id: "tavily", search: async (query) => ({ query, sources: [] }) }],
+    websiteExtractionProviders: [provider],
+    defaultWebsiteExtractionProvider: "firecrawl"
+  });
+  const result = await internet.extractWebsite("https://example.com", { signal: abortController.signal });
+  assert.equal(internet.websiteExtractionConfigured, true);
+  assert.equal(result.provider, "firecrawl");
+
+  const malformed = new InternetIntelligenceService({
+    webSearchProviders: [{ id: "tavily", search: async (query) => ({ query, sources: [] }) }],
+    websiteExtractionProviders: [{
+      ...provider,
+      async extractWebsite() {
+        return {
+          provider: "firecrawl",
+          source: { url: "http://example.com" },
+          content: "Extracted page.",
+          extractedAt: "2025-01-01T00:00:00.000Z"
+        };
+      }
+    }],
+    defaultWebsiteExtractionProvider: "firecrawl"
+  });
+  await assert.rejects(() => malformed.extractWebsite("https://example.com"), {
+    code: "WEBSITE_EXTRACTION_INVALID_RESPONSE",
+    statusCode: 502
+  });
+});
+
+test("website extraction prefers Jina for PDFs and Firecrawl for ordinary pages", async () => {
+  const calls = [];
+  const provider = (id) => ({
+    id,
+    configured: true,
+    async extractWebsite(url) {
+      calls.push({ id, url });
+      return {
+        provider: id,
+        source: { url, title: null },
+        content: "Extracted page.",
+        extractedAt: "2025-01-01T00:00:00.000Z"
+      };
+    }
+  });
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{ id: "tavily", search: async (query) => ({ query, sources: [] }) }],
+    websiteExtractionProviders: [provider("firecrawl"), provider("jina")],
+    defaultWebsiteExtractionProvider: "firecrawl"
+  });
+
+  await internet.extractWebsite("https://example.com/article");
+  await internet.extractWebsite("https://example.com/report.pdf?download=1");
+
+  assert.deepEqual(calls.map(({ id }) => id), ["firecrawl", "jina"]);
+  assert.deepEqual(internet.websiteExtractionStatuses, [
+    { id: "firecrawl", name: "firecrawl", configured: true },
+    { id: "jina", name: "jina", configured: true }
+  ]);
+});
+
+test("website extraction falls back to a configured provider when the default is unconfigured", async () => {
+  let calledProvider;
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{ id: "tavily", search: async (query) => ({ query, sources: [] }) }],
+    websiteExtractionProviders: [
+      { id: "firecrawl", configured: false, async extractWebsite() { throw new Error("must not be called"); } },
+      {
+        id: "jina",
+        configured: true,
+        async extractWebsite(url) {
+          calledProvider = "jina";
+          return {
+            provider: "jina",
+            source: { url, title: null },
+            content: "Extracted page.",
+            extractedAt: "2025-01-01T00:00:00.000Z"
+          };
+        }
+      }
+    ],
+    defaultWebsiteExtractionProvider: "firecrawl"
+  });
+
+  const result = await internet.extractWebsite("https://example.com/article");
+  assert.equal(calledProvider, "jina");
+  assert.equal(result.provider, "jina");
+});

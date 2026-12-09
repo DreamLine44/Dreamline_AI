@@ -1,0 +1,10 @@
+node_modules/
+/public/react/
+.env
+.env.*
+!.env.example
+coverage/
+logs/
+tmp/
+uploads/
+.DS_Store

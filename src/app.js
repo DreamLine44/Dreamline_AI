@@ -1,0 +1,53 @@
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import compression from "compression";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { env } from "./config/env.js";
+import apiRoutes from "./api/routes/index.js";
+import { requestContext } from "./core/middleware/requestContext.js";
+import { requestLogger } from "./core/middleware/requestLogger.js";
+import { createRateLimiter } from "./core/middleware/rateLimit.js";
+import { notFound } from "./core/middleware/notFound.js";
+import { errorHandler } from "./core/middleware/errorHandler.js";
+
+export function createApp() {
+  const app = express();
+  const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const publicDir = join(projectRoot, "public");
+  const reactBuildDir = join(publicDir, "react");
+
+  app.disable("x-powered-by");
+  // Only trust forwarded headers when TRUST_PROXY says how many proxies sit in front of the app.
+  if (env.trustProxy) app.set("trust proxy", env.trustProxy);
+
+  app.use(requestContext);
+  app.use(helmet());
+  app.use(cors({ origin: [...env.clientOrigins], credentials: true }));
+  app.use(requestLogger);
+  app.use(compression());
+
+  // Rate limiting runs before body parsing so floods are rejected cheaply.
+  app.use(`${env.apiPrefix}/`, createRateLimiter({
+    windowMs: env.apiRateLimitWindowMs,
+    limit: env.apiRateLimitMax
+  }));
+
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ extended: false, limit: "1mb" }));
+
+  app.use(express.static(reactBuildDir, {
+    index: "index.html",
+    fallthrough: true
+  }));
+  app.use(express.static(publicDir, {
+    index: "index.html",
+    fallthrough: true
+  }));
+  app.use(env.apiPrefix, apiRoutes);
+  app.use(notFound);
+  app.use(errorHandler);
+
+  return app;
+}

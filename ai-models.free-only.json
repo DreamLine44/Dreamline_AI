@@ -1,0 +1,7 @@
+{
+  "allowlist": [
+    "groq:*",
+    "openrouter:*:free",
+    "unorouter:*:free"
+  ]
+}

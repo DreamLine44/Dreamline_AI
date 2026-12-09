@@ -1,0 +1,109 @@
+import { AppError } from "../core/errors/AppError.js";
+import { fetchProviderJson } from "../research/providerHttp.js";
+
+const REVERSE_ENDPOINT = "https://nominatim.openstreetmap.org/reverse";
+const REQUEST_TIMEOUT_MS = 10_000;
+const applicationRateState = { lastRequestAt: Number.NEGATIVE_INFINITY };
+
+function isCoordinate(latitude, longitude) {
+  return Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+    && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+}
+
+function safePart(value) {
+  return typeof value === "string" && value.trim()
+    ? value.trim().replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 120)
+    : null;
+}
+
+function normalizeLocation(payload, precise) {
+  if (!payload || typeof payload !== "object" || !payload.address || typeof payload.address !== "object") {
+    throw new AppError("Nominatim returned an invalid location result.", 502, "REVERSE_GEOCODE_INVALID_RESPONSE");
+  }
+  const address = payload.address;
+  const locality = safePart(address.city ?? address.town ?? address.village ?? address.municipality ?? address.county);
+  const region = safePart(address.state ?? address.region ?? address.province);
+  const country = safePart(address.country);
+  const street = precise
+    ? [safePart(address.house_number), safePart(address.road ?? address.pedestrian ?? address.residential)].filter(Boolean).join(" ")
+    : null;
+  const neighbourhood = precise ? safePart(address.neighbourhood ?? address.suburb ?? address.quarter) : null;
+  const countryCode = typeof address.country_code === "string" && /^[a-z]{2}$/i.test(address.country_code)
+    ? address.country_code.toUpperCase()
+    : null;
+  const label = [...new Set([street, neighbourhood, locality, region, country].filter(Boolean))].join(", ");
+  if (!label) {
+    throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");
+  }
+  return {
+    label,
+    precision: precise ? "address" : "area",
+    ...(locality ? { locality } : {}),
+    ...(street ? { street } : {}),
+    ...(neighbourhood ? { neighbourhood } : {}),
+    ...(region ? { region } : {}),
+    ...(country ? { country } : {}),
+    ...(countryCode ? { countryCode } : {}),
+    attribution: "© OpenStreetMap contributors",
+    attributionUrl: "https://www.openstreetmap.org/copyright"
+  };
+}
+
+export class NominatimReverseGeocodeService {
+  constructor({
+    fetchImpl = globalThis.fetch,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+    rateLimitState = applicationRateState,
+    now = () => Date.now()
+  } = {}) {
+    this.fetchImpl = fetchImpl;
+    this.timeoutMs = timeoutMs;
+    this.rateLimitState = rateLimitState;
+    this.now = now;
+  }
+
+  async reverseGeocode({ latitude, longitude, precise = false }) {
+    if (!isCoordinate(latitude, longitude)) {
+      throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
+    }
+    if (typeof precise !== "boolean") {
+      throw new AppError("Precise lookup must be enabled or disabled.", 400, "INVALID_LOCATION_PRECISION");
+    }
+    const now = this.now();
+    if (now - this.rateLimitState.lastRequestAt < 1000) {
+      throw new AppError("The public OpenStreetMap geocoder is limited to one request per second for this app.", 429, "REVERSE_GEOCODE_RATE_LIMITED");
+    }
+    this.rateLimitState.lastRequestAt = now;
+
+    const url = new URL(REVERSE_ENDPOINT);
+    url.search = new URLSearchParams({
+      format: "jsonv2",
+      lat: String(precise ? latitude : Number(latitude.toFixed(2))),
+      lon: String(precise ? longitude : Number(longitude.toFixed(2))),
+      zoom: precise ? "18" : "10",
+      addressdetails: "1",
+      "accept-language": "en"
+    }).toString();
+
+    const payload = await fetchProviderJson({
+      url: url.href,
+      options: {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "DreamLineAI/1.0 (user-requested location lookup)"
+        },
+        redirect: "error"
+      },
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.timeoutMs,
+      providerName: "Nominatim",
+      mapHttpError: (status) => {
+        if (status === 429) return new AppError("OpenStreetMap is rate-limiting location lookups. Please try again later.", 429, "REVERSE_GEOCODE_RATE_LIMITED");
+        return new AppError("OpenStreetMap could not look up this location.", 502, "REVERSE_GEOCODE_PROVIDER_FAILED");
+      }
+    });
+
+    return normalizeLocation(payload, precise);
+  }
+}

@@ -1,0 +1,19 @@
+node --input-type=module -e "import './src/config/env.js'; import { createAiRuntime } from './src/ai/index.js'; import { loadAiConfig } from './src/config/aiConfig.js'; const r = createAiRuntime({ config: loadAiConfig(process.env) }); await r.providers.discoverModels(); console.log(r.models.list({ providerId: 'groq', status: 'available' }).filter(m => m.kind === 'chat').slice(0, 10).map(m => m.ref).join('\n'));"
+node scripts/ai-smoke.mjs --run --model groq:allam-2-7b
+node scripts/ai-smoke.mjs --run --model openrouter:google/gemma-4-26b-a4b-it:free
+
+
+
+node scripts/ai-smoke.mjs --run --model antigravity-preview-05-2026
+
+node scripts/ai-smoke.mjs --run --model gemini:gemini-2.5-pro
+
+node scripts/ai-smoke.mjs --run --model groq:allam-2-7b
+
+
+
+$login = Invoke-RestMethod -Uri 'http://localhost:5000/api/v1/auth/login' -Method Post -ContentType 'application/json' -Body (@{ email = '<your-email>'; password = '<your-password>' } | ConvertTo-Json)
+$token = $login.data.accessToken
+$body = @{ messages = @(@{ role = 'user'; content = 'Reply briefly: AI is online.' }); maxOutputTokens = 60 } | ConvertTo-Json -Depth 10
+$result = Invoke-RestMethod -Uri 'http://localhost:5000/api/v1/ai/generate' -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body
+$result.data | Select-Object text, model, routing

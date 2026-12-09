@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f6f8">
+    <meta name="description" content="A personal AI assistant, ready when you are.">
+    <title>DreamLine AI</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main id="auth-screen" class="auth-screen" hidden>
+      <section class="auth-card" aria-labelledby="auth-title">
+        <a class="brand brand-auth" href="/" aria-label="DreamLine AI home">
+          <span class="brand-mark" aria-hidden="true">D</span>
+          <span>DreamLine <strong>AI</strong></span>
+        </a>
+        <p class="eyebrow">YOUR PERSONAL AI</p>
+        <h1 id="auth-title">A little more clarity,<br>whenever you need it.</h1>
+        <p class="auth-copy">Sign in to pick up where you left off, or create an account to start a conversation.</p>
+        <div class="auth-tabs" role="tablist" aria-label="Account options">
+          <button id="login-tab" class="auth-tab active" type="button" role="tab" aria-selected="true">Sign in</button>
+          <button id="register-tab" class="auth-tab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <form id="auth-form">
+          <label id="name-field" class="field" hidden>
+            <span>Your name</span>
+            <input id="display-name" name="displayName" autocomplete="name" minlength="2" maxlength="80">
+          </label>
+          <label class="field">
+            <span>Email</span>
+            <input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="password" name="password" type="password" autocomplete="current-password" minlength="10" maxlength="72" required>
+          </label>
+          <p id="auth-error" class="form-error" role="alert" hidden></p>
+          <button id="auth-submit" class="button button-primary auth-submit" type="submit">Sign in</button>
+        </form>
+        <p class="auth-footnote">Your conversations are private to your account.</p>
+      </section>
+      <div class="auth-art" aria-hidden="true">
+        <div class="art-orb orb-one"></div>
+        <div class="art-orb orb-two"></div>
+        <div class="art-star star-one">✳</div>
+        <div class="art-star star-two">✦</div>
+        <div class="art-caption">A thoughtful space<br>for your next idea.</div>
+      </div>
+    </main>
+
+    <div id="chat-screen" class="app-shell" hidden>
+      <aside id="sidebar" class="sidebar">
+        <a class="brand" href="/" aria-label="DreamLine AI home">
+          <span class="brand-mark" aria-hidden="true">D</span>
+          <span>DreamLine <strong>AI</strong></span>
+        </a>
+        <button id="new-chat" class="button new-chat" type="button">
+          <span class="plus-icon" aria-hidden="true">+</span>
+          <span>New chat</span>
+          <span class="shortcut">⌘ K</span>
+        </button>
+        <p class="sidebar-label">YOUR CHATS</p>
+        <nav id="conversation-list" class="conversation-list" aria-label="Your conversations"></nav>
+        <div class="activity-heading">
+          <p class="sidebar-label">YOUR ACTIVITIES</p>
+          <button id="add-activity" class="activity-add" type="button">+ Track a plan</button>
+        </div>
+        <div id="activity-list" class="activity-list" aria-label="Tracked activities"></div>
+        <p class="activity-privacy">Activities stay in your account. Active activities may be included in chat context sent to your configured AI provider.</p>
+        <div class="sidebar-bottom">
+          <div class="profile">
+            <span id="avatar" class="avatar">D</span>
+            <span class="profile-text">
+              <strong id="profile-name">Your account</strong>
+              <span id="profile-email"></span>
+            </span>
+            <button id="sign-out" class="icon-button" type="button" aria-label="Sign out" title="Sign out">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3m9-7h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6"/></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <section class="main-panel">
+        <header class="topbar">
+          <button id="mobile-menu" class="icon-button mobile-menu" type="button" aria-label="Open conversations">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <span class="topbar-title">DreamLine AI</span>
+          <span id="database-status" class="standby" data-status="checking" role="status" aria-live="polite" aria-label="Checking database connection" title="Checking MongoDB availability">
+            <i aria-hidden="true"></i><span id="database-status-label">Checking database</span>
+          </span>
+        </header>
+
+        <div id="chat-scroll" class="chat-scroll">
+          <section id="welcome" class="welcome">
+            <div class="welcome-mark" aria-hidden="true">✳</div>
+            <p class="eyebrow">A FRESH START</p>
+            <h1>What’s on your mind?</h1>
+            <p class="welcome-copy">Ask a question, explore an idea, or get help with something you’re working on.</p>
+            <div class="suggestions" aria-label="Try asking">
+              <button class="suggestion" type="button" data-prompt="Help me plan my day."><span>☀</span> Help me plan my day</button>
+              <button class="suggestion" type="button" data-prompt="Explain a tricky idea in simple terms."><span>◉</span> Explain something simply</button>
+              <button class="suggestion" type="button" data-prompt="Help me write a thoughtful message."><span>✎</span> Help me write something</button>
+            </div>
+          </section>
+          <section id="messages" class="messages" aria-live="polite" aria-label="Conversation messages"></section>
+        </div>
+
+        <footer class="composer-wrap">
+          <form id="composer" class="composer">
+            <textarea id="message-input" rows="1" maxlength="32000" placeholder="Message DreamLine AI..." aria-label="Message DreamLine AI"></textarea>
+            <div class="location-tools">
+              <button id="share-location" class="location-button" type="button" aria-label="Share current location once with DreamLine AI">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                <span>Share location</span>
+              </button>
+              <span id="location-status" class="location-status" role="status" aria-live="polite">Web search cannot see your location. Share it only when you choose; device location is sent once with your next message and not saved as coordinates in chat history.</span>
+              <a id="location-map-link" class="location-map-link" target="_blank" rel="noopener noreferrer" hidden>Open in Google Maps (shares coordinates)</a>
+              <button id="weather-button" class="location-button" type="button" hidden disabled>Check local weather</button>
+              <button id="forecast-button" class="location-button" type="button" hidden disabled>24-hour forecast</button>
+              <button id="reverse-geocode-button" class="location-button" type="button" hidden disabled>Approximate place</button>
+              <span id="weather-status" class="location-status" role="status" aria-live="polite" hidden></span>
+              <label id="nearby-category-label" class="nearby-label" for="nearby-category" hidden>Find nearby</label>
+              <select id="nearby-category" class="nearby-select" aria-label="Nearby place type" hidden>
+                <option value="pharmacy">Pharmacies</option>
+                <option value="food">Restaurants and cafes</option>
+                <option value="groceries">Groceries</option>
+                <option value="fuel">Fuel stations</option>
+                <option value="healthcare">Healthcare</option>
+                <option value="hotels">Hotels and lodging</option>
+                <option value="banks">Banks</option>
+                <option value="atms">ATMs</option>
+                <option value="shopping">Shopping centres</option>
+                <option value="parks">Parks</option>
+                <option value="transit">Public transport</option>
+                <option value="post_offices">Post offices</option>
+              </select>
+              <label id="nearby-radius-label" class="nearby-label" for="nearby-radius" hidden>Within</label>
+              <select id="nearby-radius" class="nearby-select" aria-label="Nearby search radius" hidden>
+                <option value="500">500 m</option>
+                <option value="1000">1 km</option>
+                <option value="2000" selected>2 km</option>
+                <option value="5000">5 km</option>
+              </select>
+              <button id="nearby-button" class="location-button" type="button" hidden disabled>Find nearby places</button>
+              <div id="nearby-results" class="nearby-results" aria-live="polite" hidden></div>
+            </div>
+            <div class="research-tools">
+              <button id="research-button" class="research-button" type="button" aria-pressed="false" disabled>Research next message</button>
+              <label class="research-auto-option"><input id="research-auto-toggle" type="checkbox" disabled> Auto-search when useful</label>
+              <span id="research-status" class="research-status" role="status">Web research is unavailable until a search provider is configured.</span>
+            </div>
+            <div class="project-tools">
+              <button id="project-upload-button" class="project-upload-button" type="button" aria-label="Upload a ZIP archive or source file for AI audit">Audit a project</button>
+              <input id="project-file-input" type="file" accept=".zip,.c,.cc,.cfg,.conf,.cpp,.cs,.css,.cxx,.go,.gradle,.h,.hpp,.htm,.html,.ini,.java,.js,.json,.jsx,.kt,.lua,.md,.mjs,.php,.pl,.properties,.ps1,.py,.rb,.rs,.sass,.scala,.scss,.sh,.sql,.svelte,.swift,.toml,.ts,.tsx,.txt,.vue,.xml,.yaml,.yml" hidden>
+              <span class="project-upload-hint">ZIP or source file, up to 20 MiB. Review may take a few minutes; code is never run.</span>
+            </div>
+            <div class="chat-attachment-tools">
+              <button id="chat-attachment-button" class="chat-attachment-button" type="button" aria-label="Attach images or text files">Attach files</button>
+              <button id="image-generation-button" class="chat-attachment-button" type="button" aria-label="Generate an image using an eligible free UnoRouter model">Generate image</button>
+              <input id="chat-attachment-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.c,.cc,.cfg,.conf,.cpp,.cs,.css,.cxx,.go,.gradle,.h,.hpp,.htm,.html,.ini,.java,.js,.json,.jsonl,.jsx,.kt,.log,.lua,.md,.mjs,.php,.pl,.properties,.ps1,.py,.rb,.rs,.sass,.scala,.scss,.sh,.sql,.svelte,.swift,.toml,.ts,.tsx,.txt,.vue,.xml,.yaml,.yml" multiple hidden>
+              <span class="chat-attachment-hint">Images need an available vision model. Attach supported files or generate a 1024px image; generation uses eligible free models only.</span>
+            </div>
+            <div id="chat-attachment-list" class="chat-attachment-list" aria-live="polite" hidden></div>
+            <div class="composer-bottom">
+              <span class="composer-hint">Enter to send · Shift + Enter for a new line</span>
+              <button id="send-button" class="send-button" type="submit" aria-label="Send message" title="Send message">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>
+              </button>
+            </div>
+          </form>
+          <p class="disclaimer">DreamLine AI can make mistakes. Check important information.</p>
+        </footer>
+      </section>
+    </div>
+    <dialog id="activity-dialog" class="activity-dialog">
+      <form id="activity-form" method="dialog">
+        <h2>Track an activity</h2>
+        <p>Save a plan or project so DreamLine AI can use it in future conversations.</p>
+        <label class="field">
+          <span>Plan or activity</span>
+          <input id="activity-title" name="title" maxlength="180" required>
+        </label>
+        <label class="field">
+          <span>Notes (optional)</span>
+          <textarea id="activity-notes" name="notes" maxlength="2000" rows="3"></textarea>
+        </label>
+        <label class="field">
+          <span>Status</span>
+          <select id="activity-status" name="status">
+            <option value="planned">Planned</option>
+            <option value="in_progress">In progress</option>
+            <option value="paused">Paused</option>
+            <option value="completed">Completed</option>
+          </select>
+        </label>
+        <div class="activity-dialog-actions">
+          <button id="activity-cancel" class="activity-cancel" type="button">Cancel</button>
+          <button class="button button-primary" type="submit">Save activity</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>
