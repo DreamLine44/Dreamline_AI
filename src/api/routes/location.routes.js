@@ -63,7 +63,7 @@ export function createLocationRouter({
     }
     const service = resolveWeather(req);
     if (!service?.configured) {
-      throw new AppError("Local weather is not configured. Add OPENWEATHER_API_KEY to the server environment.", 503, "WEATHER_UNAVAILABLE");
+      throw new AppError("Free local weather is not configured.", 503, "WEATHER_UNAVAILABLE");
     }
     res.status(200).json({
       success: true,
@@ -107,7 +107,7 @@ export function createLocationRouter({
 
     const service = resolveWeather(req);
     if (!service?.configured) {
-      throw new AppError("Local weather is not configured. Add OPENWEATHER_API_KEY to the server environment.", 503, "WEATHER_UNAVAILABLE");
+      throw new AppError("Free local weather is not configured.", 503, "WEATHER_UNAVAILABLE");
     }
 
     const weather = await service.currentWeather({

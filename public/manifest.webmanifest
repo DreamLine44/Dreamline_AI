@@ -1,0 +1,10 @@
+{
+  "name": "DreamLine AI",
+  "short_name": "DreamLine",
+  "description": "Live research, planning and device-aware assistance",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4b3fd6"
+}

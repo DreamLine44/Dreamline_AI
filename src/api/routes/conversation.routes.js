@@ -630,7 +630,7 @@ async function resolveLocalWeather(resolver, req, location) {
 function needsResearchNotice(content, researchRequested, location) {
   if (!location && requiresLocationContext(content)) return true;
   if (location && (requestedNearbyCategory(content) || requiresLocalWeather(content))) return false;
-  return false;
+  return shouldUseWebSearch(content) && !researchRequested;
 }
 
 function researchNotice(content, location) {
@@ -1070,7 +1070,7 @@ export function createConversationRouter({
       const researchMode = resolveResearchMode(content, requestedResearchMode);
       const needsLocation = requiresLocationContext(content);
       const nearbyCategory = requestedNearbyCategory(content);
-      const shouldResearch = !nearbyCategory && (!needsLocation || Boolean(locationContext)) &&
+      const shouldResearch = researchRequested && !nearbyCategory && (!needsLocation || Boolean(locationContext)) &&
         !(requiresLocalWeather(content) && requestedResearchMode === "auto" && !researchProvider) &&
         shouldPerformResearch(content, researchMode, requestedResearchMode, researchProvider);
       const researchService = shouldResearch ? getResearchService(req, resolveResearch) : null;
@@ -1197,7 +1197,7 @@ export function createConversationRouter({
       const researchMode = resolveResearchMode(content, requestedResearchMode);
       const needsLocation = requiresLocationContext(content);
       const nearbyCategory = requestedNearbyCategory(content);
-      const shouldResearch = !nearbyCategory && (!needsLocation || Boolean(locationContext)) &&
+      const shouldResearch = researchRequested && !nearbyCategory && (!needsLocation || Boolean(locationContext)) &&
         !(requiresLocalWeather(content) && requestedResearchMode === "auto" && !researchProvider) &&
         shouldPerformResearch(content, researchMode, requestedResearchMode, researchProvider);
       const researchService = shouldResearch ? getResearchService(req, resolveResearch) : null;
