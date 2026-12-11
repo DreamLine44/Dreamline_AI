@@ -402,6 +402,18 @@ test("cloudflare: accepts the existing account-scoped OpenAI-compatible base URL
   );
 });
 
+test("Cloudflare provider-owned free eligibility delegates to the official catalog", () => {
+  const p = new CloudflareProvider({
+    accountId: ACCOUNT,
+    apiToken: "cf_token_abcdefghijklmnop",
+    freeCatalog: {
+      isFree: (providerId, modelId) => providerId === "cloudflare" && modelId === "@cf/openai/gpt-oss-120b"
+    }
+  });
+  assert.equal(p.freeEligibility({ id: "@cf/openai/gpt-oss-120b" }).eligible, true);
+  assert.equal(p.freeEligibility({ id: "@cf/thinkingmachines/inkling-2-small" }).eligible, false);
+});
+
 /* ------------------------------ model discovery ---------------------- */
 
 test("groq model list: kinds, long context and inactive models", async () => {
@@ -427,6 +439,14 @@ test("groq model list: kinds, long context and inactive models", async () => {
     assert.equal(server.requests[0].method, "GET");
     assert.equal(server.requests[0].path, "/openai/v1/models");
   });
+
+  test("Groq provider-owned free eligibility is quota-based", () => {
+    const p = new GroqProvider({ apiKey: "test" });
+    assert.deepEqual(p.freeEligibility({ id: "llama" }), {
+      eligible: true,
+      reason: "groq_free_quota"
+    });
+  });
 });
 
 test("openrouter model list: capabilities are declared from modalities and supported parameters", async () => {
@@ -448,6 +468,9 @@ test("openrouter model list: capabilities are declared from modalities and suppo
     assert.equal(plain.capabilities[Capability.TOOL_CALLING], undefined);
     assert.equal(plain.pricing, undefined, "negative 'varies' prices are not invented into numbers");
     assert.equal(by["vendor/unknown:free"].pricing, undefined, "missing prices are not interpreted as zero");
+    assert.equal(p.freeEligibility({ id: "vendor/unknown:free", pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0 } }).eligible, true);
+    assert.equal(p.freeEligibility({ id: "vendor/unknown", pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0 } }).eligible, false);
+    assert.equal(p.freeEligibility({ id: "vendor/unknown:free" }).eligible, false);
     assert.equal(by["vendor/image-gen"].kind, ModelKind.OTHER);
   });
 });

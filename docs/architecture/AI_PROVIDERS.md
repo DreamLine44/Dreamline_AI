@@ -131,11 +131,13 @@ Base-URL overrides must be `https` in production (plain `http` only for localhos
 
 The included `ai-models.free-only.json` path is retained for compatibility. Its allowlist permits
 Groq models, OpenRouter/UnoRouter model IDs ending in `:free`, and Gemini/Cloudflare model IDs.
-The centralized `FreeModelPolicy` is the fail-closed eligibility boundary: OpenRouter and UnoRouter
-require verified zero input/output pricing, while Gemini and Cloudflare require a model ID present
-in the cached official pricing catalog. Unknown, paid, or unverified IDs are rejected. Custom
-providers remain excluded. The smoke script refuses generation with a model excluded by the
-current allow/block policy or free eligibility policy.
+The centralized `FreeModelPolicy` is the fail-closed eligibility boundary. It delegates the actual
+provider decision to each adapter's `freeEligibility(model)` contract. OpenRouter and UnoRouter
+adapters require verified zero input/output pricing, Gemini and Cloudflare adapters consult the
+cached official pricing catalog, and Groq reports its free-quota policy. Unknown, paid, or
+unverified IDs are rejected. Custom providers remain excluded unless they implement the contract.
+The smoke script refuses generation with a model excluded by the current allow/block policy or free
+eligibility policy.
 
 The official catalog cache refreshes periodically and retains the last successful result after a
 temporary docs-fetch failure. A provider with no successful cache fails closed. Provider model
@@ -162,7 +164,8 @@ Railway deployment cannot reach a `localhost` Ollama server on your development 
 
 ## Adding a provider
 Implement a `BaseProvider` subclass (or configure a `customProviders` entry for any OpenAI-dialect
-server), register it in `createAiRuntime`. Nothing else changes.
+server), implement `freeEligibility(model)` for any provider that should participate in free-only
+mode, and register it in `createAiRuntime`. The central router and chat service remain unchanged.
 
 ## Live verification
 ```bash

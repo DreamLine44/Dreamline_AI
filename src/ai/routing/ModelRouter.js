@@ -110,7 +110,7 @@ export class ModelRouter {
 
       const provider = this.providers.get(m.providerId);
       if (!provider?.configured) { reject(m, "provider_not_configured"); continue; }
-      const eligibility = this.freePolicy?.isEligible(m) ?? { eligible: true };
+      const eligibility = this.freePolicy?.isEligible(m, provider) ?? { eligible: true };
       if (!eligibility.eligible) { reject(m, "free_policy_ineligible", { reason: eligibility.reason }); continue; }
       const unsupported = req.features.find((f) => !provider.features[ADAPTER_FEATURE_FOR[f]]);
       if (unsupported) { reject(m, `adapter_does_not_support_${unsupported}`); continue; }

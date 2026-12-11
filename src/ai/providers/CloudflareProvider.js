@@ -15,12 +15,13 @@ export function normalizeCloudflareBaseUrl(raw) {
 // rest. Capabilities Cloudflare does not state stay unset (the operator can declare them in the
 // models config).
 export class CloudflareProvider extends OpenAICompatibleProvider {
-  constructor({ accountId, apiToken, baseUrl = CLOUDFLARE_DEFAULT_BASE_URL, gatewayId, ...options } = {}) {
+  constructor({ accountId, apiToken, baseUrl = CLOUDFLARE_DEFAULT_BASE_URL, gatewayId, freeCatalog, ...options } = {}) {
     super({ id: "cloudflare", displayName: "Cloudflare Workers AI", ...options });
     this.accountId = accountId;
     this.apiToken = apiToken;
     this.baseUrl = normalizeCloudflareBaseUrl(baseUrl);
     this.gatewayId = gatewayId;
+    this.freeCatalog = freeCatalog;
   }
 
   get configured() {
@@ -31,6 +32,12 @@ export class CloudflareProvider extends OpenAICompatibleProvider {
   }
   get secrets() {
     return [this.apiToken];
+  }
+  freeEligibility(model) {
+    if (!this.freeCatalog?.isFree(this.id, model?.id)) {
+      return { eligible: false, reason: "official_free_catalog_not_verified" };
+    }
+    return { eligible: true, reason: "official_free_catalog" };
   }
   get features() {
     return { ...super.features, imageInput: false, structuredOutput: false };

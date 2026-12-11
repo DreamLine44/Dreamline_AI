@@ -117,11 +117,18 @@ runs the frontend TypeScript check.
 
 For production, the backend can be deployed separately on Railway and the frontend on Vercel.
 Use Node.js 20.19 or newer for the backend; the frontend build requires Node.js 24 or newer.
-Railway uses `railway.json`, starts with `npm start`, and checks `/api/v1/health/ready`.
-Set `MONGODB_URI`, a generated `JWT_ACCESS_SECRET`, `CLIENT_ORIGIN` to the exact Vercel origin,
-and `TRUST_PROXY=1` in Railway. Set Vercel's build-time `VITE_API_BASE_URL` to
+Railway uses `railway.json`, runs `npm ci` during the Nixpacks install phase, runs `npm run check`
+as the build phase, starts with `npm start`, and checks
+`/api/v1/health/ready`. Set `NODE_ENV=production`, `MONGODB_URI`, a generated `JWT_ACCESS_SECRET`,
+`CLIENT_ORIGIN` to the exact Vercel origin, and `TRUST_PROXY=1` in Railway. Production startup
+refuses to run without explicit `CLIENT_ORIGIN` and `TRUST_PROXY` values. Set Vercel's build-time
+`VITE_API_BASE_URL` to
 `https://<railway-domain>/api/v1`; the frontend has no backend secrets. See the frontend README for
 the Vercel configuration, PWA behavior, and Capacitor build requirements.
+
+After the first deploy, run `npm run smoke:deployment -- https://<railway-domain> https://<vercel-domain>`
+from the backend repository. The optional Vercel origin argument verifies both health endpoints and
+the credentialed CORS preflight.
 
 The API runs at `http://localhost:5000` by default. After building, open
 `http://localhost:5000` to use the React application. Sign up or sign in once; the frontend keeps
@@ -450,8 +457,9 @@ Nothing is ever sent to a provider until you call it, and keys never leave the b
 The bundled `AI_MODELS_CONFIG_PATH=./ai-models.free-only.json` policy allows Groq models,
 OpenRouter/UnoRouter model IDs ending in `:free`, and Gemini/Cloudflare models verified by the
 providers' official pricing catalogs. `FREE_ONLY_MODE=true` is the default and centralizes
-eligibility enforcement before every request. The catalog is cached and refreshed periodically;
-failed refreshes retain the last verified cache, while a provider with no verified cache fails
+eligibility enforcement before every request. Provider adapters own their eligibility rules and
+the central router delegates to them through one contract. The catalog is cached and refreshed
+periodically; failed refreshes retain the last verified cache, while a provider with no verified cache fails
 closed. Free tiers have changing availability and rate limits, so this setup cannot promise
 uninterrupted service; automatic fallback moves to another eligible model/provider when a request
 fails.

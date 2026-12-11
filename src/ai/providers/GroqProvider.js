@@ -24,6 +24,9 @@ export class GroqProvider extends OpenAICompatibleProvider {
   get secrets() {
     return [this.apiKey];
   }
+  freeEligibility() {
+    return { eligible: true, reason: "groq_free_quota" };
+  }
   get features() {
     // Groq documents image input (vision models), JSON mode and json_schema (supported models only).
     return { ...super.features, imageInput: true, structuredOutput: true };

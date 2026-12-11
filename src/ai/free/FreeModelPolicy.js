@@ -5,40 +5,26 @@ export class FreeModelPolicy {
     this.logger = logger;
   }
 
-  isEligible(model) {
+  isEligible(model, provider) {
     if (!this.enabled) return { eligible: true, reason: "free_only_disabled" };
     if (!model || model.status !== "available") return { eligible: false, reason: "model_not_available" };
-
-    if (model.providerId === "groq") {
-      return { eligible: true, reason: "groq_free_quota" };
+    if (typeof provider?.freeEligibility !== "function") {
+      return { eligible: false, reason: "provider_free_eligibility_missing" };
     }
-
-    if (model.providerId === "openrouter" || model.providerId === "unorouter") {
-      if (!model.id.endsWith(":free")) return { eligible: false, reason: "model_id_not_free" };
-      const pricing = model.pricing;
-      if (
-        !pricing ||
-        !Number.isFinite(pricing.inputPerMillionTokens) ||
-        !Number.isFinite(pricing.outputPerMillionTokens) ||
-        pricing.inputPerMillionTokens !== 0 ||
-        pricing.outputPerMillionTokens !== 0
-      ) {
-        return { eligible: false, reason: "pricing_not_verified_zero" };
-      }
-      if (model.providerId === "unorouter" && pricing.freeEligible !== true) {
-        return { eligible: false, reason: "catalog_free_flag_missing" };
-      }
-      return { eligible: true, reason: "verified_zero_pricing" };
+    let result;
+    try {
+      result = provider.freeEligibility(model);
+    } catch (error) {
+      this.logger.warn("provider_free_eligibility_failed", {
+        providerId: model.providerId,
+        errorName: error?.name ?? "Error"
+      });
+      return { eligible: false, reason: "provider_free_eligibility_error" };
     }
-
-    if (model.providerId === "gemini" || model.providerId === "cloudflare") {
-      if (!this.catalog?.isFree(model.providerId, model.id)) {
-        return { eligible: false, reason: "official_free_catalog_not_verified" };
-      }
-      return { eligible: true, reason: "official_free_catalog" };
+    if (!result || typeof result.eligible !== "boolean" || typeof result.reason !== "string") {
+      return { eligible: false, reason: "provider_free_eligibility_invalid" };
     }
-
-    return { eligible: false, reason: "provider_not_free_eligible" };
+    return result;
   }
 
   refresh(options) {

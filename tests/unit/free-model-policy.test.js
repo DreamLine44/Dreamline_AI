@@ -9,31 +9,37 @@ const model = (providerId, id, pricing) => ({
   pricing
 });
 
-test("free-only policy requires zero pricing for OpenRouter and UnoRouter", () => {
-  const policy = new FreeModelPolicy({ enabled: true, catalog: { isFree: () => false } });
-  const zero = { inputPerMillionTokens: 0, outputPerMillionTokens: 0 };
-  assert.equal(policy.isEligible(model("openrouter", "vendor/model:free", zero)).eligible, true);
-  assert.equal(policy.isEligible(model("unorouter", "vendor/model:free", { ...zero, freeEligible: true })).eligible, true);
-  assert.equal(policy.isEligible(model("unorouter", "vendor/model:free", zero)).eligible, false);
-  assert.equal(policy.isEligible(model("openrouter", "vendor/model", zero)).eligible, false);
-  assert.equal(policy.isEligible(model("openrouter", "vendor/model:free", { inputPerMillionTokens: 0.1, outputPerMillionTokens: 0 })).eligible, false);
-  assert.equal(policy.isEligible(model("openrouter", "vendor/model:free")).eligible, false);
+test("central free-only policy delegates to provider-owned eligibility", () => {
+  const policy = new FreeModelPolicy({ enabled: true });
+  const provider = {
+    freeEligibility: (candidate) => candidate.id === "free-model"
+      ? { eligible: true, reason: "provider_verified" }
+      : { eligible: false, reason: "provider_rejected" }
+  };
+  assert.equal(policy.isEligible(model("future", "free-model"), provider).eligible, true);
+  assert.equal(policy.isEligible(model("future", "paid-model"), provider).reason, "provider_rejected");
 });
 
-test("free-only policy accepts Gemini and Cloudflare only when the official catalog verifies them", () => {
-  const policy = new FreeModelPolicy({
-    enabled: true,
-    catalog: {
-      isFree: (providerId, modelId) => providerId === "gemini" && modelId === "gemini-4-hydrogen"
+test("central free-only policy fails closed when a provider has no eligibility contract", () => {
+  const policy = new FreeModelPolicy({ enabled: true });
+  assert.equal(policy.isEligible(model("future", "model"), {}).reason, "provider_free_eligibility_missing");
+  assert.equal(policy.isEligible(model("future", "model"), { freeEligibility: () => undefined }).reason, "provider_free_eligibility_invalid");
+  assert.equal(policy.isEligible(model("future", "model"), {
+    freeEligibility: () => {
+      throw new Error("broken provider contract");
     }
-  });
-  assert.equal(policy.isEligible(model("gemini", "gemini-4-hydrogen")).eligible, true);
-  assert.equal(policy.isEligible(model("gemini", "gemini-4-carbon")).eligible, false);
-  assert.equal(policy.isEligible(model("cloudflare", "@cf/openai/gpt-oss-120b")).eligible, false);
+  }).reason, "provider_free_eligibility_error");
 });
 
-test("free-only policy preserves Groq free-quota routing and rejects custom providers", () => {
-  const policy = new FreeModelPolicy({ enabled: true, catalog: { isFree: () => false } });
-  assert.equal(policy.isEligible(model("groq", "llama")).eligible, true);
-  assert.equal(policy.isEligible(model("ollama", "llama")).eligible, false);
+test("disabled free-only mode is explicit and does not call provider eligibility", () => {
+  const policy = new FreeModelPolicy({ enabled: false });
+  const provider = {
+    freeEligibility: () => {
+      throw new Error("must not run");
+    }
+  };
+  assert.deepEqual(policy.isEligible(model("future", "model"), provider), {
+    eligible: true,
+    reason: "free_only_disabled"
+  });
 });

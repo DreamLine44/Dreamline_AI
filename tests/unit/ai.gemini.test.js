@@ -328,3 +328,12 @@ test("Gemini accepts the existing OpenAI-compatible base URL override", () => {
   assert.equal(normalizeGeminiBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai"), "https://generativelanguage.googleapis.com");
   assert.equal(normalizeGeminiBaseUrl("https://generativelanguage.googleapis.com/v1beta"), "https://generativelanguage.googleapis.com");
 });
+
+test("Gemini provider-owned free eligibility delegates to the official catalog", () => {
+  const p = new GeminiProvider({
+    apiKey: KEY,
+    freeCatalog: { isFree: (providerId, modelId) => providerId === "gemini" && modelId === "gemini-4-hydrogen" }
+  });
+  assert.equal(p.freeEligibility({ id: "gemini-4-hydrogen" }).eligible, true);
+  assert.equal(p.freeEligibility({ id: "gemini-4-carbon" }).eligible, false);
+});

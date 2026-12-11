@@ -81,7 +81,7 @@ export function createAiRouter({
     }));
     const allowedModels = runtime.models.list()
       .filter((model) => model.status === "available")
-      .filter((model) => runtime.freeModels?.isEligible(model).eligible ?? true)
+      .filter((model) => runtime.freeModels?.isEligible(model, runtime.providers.get(model.providerId)).eligible ?? true)
       .map((model) => model.ref);
     res.status(200).json({
       success: true,

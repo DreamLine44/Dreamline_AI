@@ -37,22 +37,23 @@ export function createAiRuntime({ config, fetchImpl = globalThis.fetch, logger, 
   for (const def of cfg.models.configured) models.registerConfigured(def);
 
   const providers = new ProviderRegistry({ models, logger });
+  const freeCatalog = new FreeModelCatalog({
+    fetchImpl,
+    timeoutMs: cfg.discoveryTimeoutMs,
+    refreshIntervalMs: cfg.freeOnly.refreshIntervalMs,
+    logger
+  });
   providers.register(new GroqProvider({ ...cfg.providers.groq, ...shared }));
-  providers.register(new GeminiProvider({ ...cfg.providers.gemini, ...shared }));
+  providers.register(new GeminiProvider({ ...cfg.providers.gemini, ...shared, freeCatalog }));
   providers.register(new OpenRouterProvider({ ...cfg.providers.openrouter, ...shared }));
   providers.register(new UnoRouterProvider({ ...cfg.providers.unorouter, ...shared, logger }));
-  providers.register(new CloudflareProvider({ ...cfg.providers.cloudflare, ...shared }));
+  providers.register(new CloudflareProvider({ ...cfg.providers.cloudflare, ...shared, freeCatalog }));
   for (const custom of cfg.customProviders) {
     providers.register(new GenericOpenAIProvider({ id: custom.id, displayName: custom.displayName, baseUrl: custom.baseUrl, apiKey: custom.apiKey || undefined, maxTokensParam: custom.maxTokensParam, imageInput: custom.imageInput, ...shared }));
   }
 
   const freeModels = new FreeModelPolicy({
-    catalog: new FreeModelCatalog({
-      fetchImpl,
-      timeoutMs: cfg.discoveryTimeoutMs,
-      refreshIntervalMs: cfg.freeOnly.refreshIntervalMs,
-      logger
-    }),
+    catalog: freeCatalog,
     enabled: cfg.freeOnlyMode,
     logger
   });

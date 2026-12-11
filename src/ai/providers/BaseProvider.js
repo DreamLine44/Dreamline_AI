@@ -37,6 +37,10 @@ export class BaseProvider {
     return [];
   }
 
+  freeEligibility() {
+    return { eligible: false, reason: "provider_free_eligibility_missing" };
+  }
+
   describe() {
     return {
       id: this.id,

@@ -54,7 +54,10 @@ test("UnoRouter carries verified catalog pricing into model descriptors", () => 
     source: "provider",
     freeEligible: true
   });
+  assert.equal(provider.freeEligibility(descriptor).eligible, true);
 
   provider.catalog.set("unknown:free", { model_name: "unknown:free", is_free: true, input_price: null, output_price: 0 });
-  assert.equal(provider.mapModel({ id: "unknown:free" }).pricing, undefined);
+  const unknown = provider.mapModel({ id: "unknown:free" });
+  assert.equal(unknown.pricing, undefined);
+  assert.equal(provider.freeEligibility(unknown).eligible, false);
 });

@@ -26,6 +26,20 @@ export class OpenRouterProvider extends OpenAICompatibleProvider {
   get secrets() {
     return [this.apiKey];
   }
+  freeEligibility(model) {
+    if (!model?.id?.endsWith(":free")) return { eligible: false, reason: "model_id_not_free" };
+    const pricing = model.pricing;
+    if (
+      !pricing ||
+      !Number.isFinite(pricing.inputPerMillionTokens) ||
+      !Number.isFinite(pricing.outputPerMillionTokens) ||
+      pricing.inputPerMillionTokens !== 0 ||
+      pricing.outputPerMillionTokens !== 0
+    ) {
+      return { eligible: false, reason: "pricing_not_verified_zero" };
+    }
+    return { eligible: true, reason: "verified_zero_pricing" };
+  }
   get features() {
     return { ...super.features, imageInput: true, structuredOutput: true };
   }

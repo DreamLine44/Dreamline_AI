@@ -44,10 +44,11 @@ export function toGeminiSchema(schema) {
 const hasProperties = (schema) => schema && typeof schema === "object" && schema.properties && Object.keys(schema.properties).length > 0;
 
 export class GeminiProvider extends BaseProvider {
-  constructor({ apiKey, baseUrl = GEMINI_DEFAULT_BASE_URL, ...options } = {}) {
+  constructor({ apiKey, baseUrl = GEMINI_DEFAULT_BASE_URL, freeCatalog, ...options } = {}) {
     super({ id: "gemini", displayName: "Google Gemini", ...options });
     this.apiKey = apiKey;
     this.baseUrl = normalizeGeminiBaseUrl(baseUrl);
+    this.freeCatalog = freeCatalog;
   }
 
   get configured() {
@@ -58,6 +59,12 @@ export class GeminiProvider extends BaseProvider {
   }
   get secrets() {
     return [this.apiKey];
+  }
+  freeEligibility(model) {
+    if (!this.freeCatalog?.isFree(this.id, model?.id)) {
+      return { eligible: false, reason: "official_free_catalog_not_verified" };
+    }
+    return { eligible: true, reason: "official_free_catalog" };
   }
   get features() {
     // JSON mode yes. Schema-constrained output is not implemented in this adapter yet.

@@ -7,6 +7,11 @@ import { ErrorKind, ProviderError } from "../../src/ai/errors.js";
 import { FreeModelPolicy } from "../../src/ai/free/FreeModelPolicy.js";
 import { HealthMonitor } from "../../src/ai/health/HealthMonitor.js";
 import { makeModelDescriptor } from "../../src/ai/modelDescriptor.js";
+import { CloudflareProvider } from "../../src/ai/providers/CloudflareProvider.js";
+import { GeminiProvider } from "../../src/ai/providers/GeminiProvider.js";
+import { GroqProvider } from "../../src/ai/providers/GroqProvider.js";
+import { OpenRouterProvider } from "../../src/ai/providers/OpenRouterProvider.js";
+import { UnoRouterProvider } from "../../src/ai/providers/UnoRouterProvider.js";
 import { ModelRegistry } from "../../src/ai/registry/ModelRegistry.js";
 import { normalizeGenerateRequest } from "../../src/ai/request.js";
 import { ModelRouter, deriveRequirements } from "../../src/ai/routing/ModelRouter.js";
@@ -82,19 +87,24 @@ test("only 'available' models are candidates; policy-disabled ones are reported"
 
 test("bundled model policy enables verified free Gemini and Cloudflare models and excludes paid or unknown IDs", () => {
   const config = JSON.parse(readFileSync(new URL("../../ai-models.free-only.json", import.meta.url), "utf8"));
-  const freePolicy = new FreeModelPolicy({
-    enabled: true,
-    catalog: {
-      isFree: (providerId, modelId) => (
-        providerId === "gemini" && modelId === "gemini-4-hydrogen"
-      ) || (
-        providerId === "cloudflare" && modelId === "@cf/openai/gpt-oss-120b"
-      )
-    }
-  });
+  const catalog = {
+    isFree: (providerId, modelId) => (
+      providerId === "gemini" && modelId === "gemini-4-hydrogen"
+    ) || (
+      providerId === "cloudflare" && modelId === "@cf/openai/gpt-oss-120b"
+    )
+  };
+  const freePolicy = new FreeModelPolicy({ enabled: true, catalog });
   const { router } = setup({
     config,
     freePolicy,
+    providers: {
+      groq: new GroqProvider({ apiKey: "test" }),
+      gemini: new GeminiProvider({ apiKey: "test", freeCatalog: catalog }),
+      openrouter: new OpenRouterProvider({ apiKey: "test" }),
+      unorouter: new UnoRouterProvider({ apiKey: "test" }),
+      cloudflare: new CloudflareProvider({ accountId: "0123456789abcdef0123456789abcdef", apiToken: "test", freeCatalog: catalog })
+    },
     models: {
       openrouter: [
         desc("vendor/model:free", { pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0 } }),
