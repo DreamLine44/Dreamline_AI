@@ -147,7 +147,7 @@ logged and does not fail the user's request.
 ## 7. Errors the service returns
 | code | status | meaning |
 |---|---|---|
-| `AI_INVALID_REQUEST` | 400 / 422 | invalid input, or the provider rejected the request (provider text is not echoed) |
+| `AI_CLARIFICATION_NEEDED` | 422 | the request was ambiguous or unsupported; the response asks for clarification |
 | `USAGE_LIMIT_EXCEEDED` | 429 | per-user limit reached (details: limit, used, max, resetsAt) |
 | `MODEL_SELECTION_FORBIDDEN` | 403 | manual model choice without authorisation |
 | `AI_MODEL_NOT_FOUND` / `MODEL_NOT_SUITABLE` | 404 / 409 | manual model unknown / cannot serve this request |

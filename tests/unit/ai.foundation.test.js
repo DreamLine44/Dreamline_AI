@@ -50,7 +50,7 @@ test("retryable and fallback flags follow the error kind", () => {
   assert.equal(e(ErrorKind.SERVER_ERROR).retryable, true);
   assert.equal(e(ErrorKind.AUTH).retryable, false);
   assert.equal(e(ErrorKind.INVALID_REQUEST).retryable, false);
-  assert.equal(e(ErrorKind.INVALID_REQUEST).fallbackEligible, false, "a bad request would fail elsewhere too");
+  assert.equal(e(ErrorKind.INVALID_REQUEST).fallbackEligible, true, "another provider may accept provider-specific syntax");
   assert.equal(e(ErrorKind.CONTENT_FILTERED).fallbackEligible, false);
   assert.equal(e(ErrorKind.CANCELLED).fallbackEligible, false);
   assert.equal(e(ErrorKind.AUTH).fallbackEligible, true, "another provider has its own key");

@@ -74,35 +74,35 @@ test("missing AI runtime returns a clear service-unavailable response", async ()
       body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] })
     });
 
-    test("provider status is authenticated and never exposes secrets or endpoints", async () => {
-      const runtime = {
-        config: { discoverOnStart: true, freeOnlyMode: true },
-        providers: {
-          describe: () => [
-            { id: "groq", configured: true, discovery: { state: "succeeded" } },
-            { id: "gemini", configured: false, unconfiguredReason: "GEMINI_API_KEY is not set", discovery: { state: "never" } }
-          ]
-        },
-        models: {
-          list: () => [
-            { ref: "groq:llama", status: "available" },
-            { ref: "gemini:secret-model", status: "disabled" }
-          ]
-        }
-      };
-
-      await withServer({ async generate() {} }, async (baseUrl) => {
-        const response = await fetch(`${baseUrl}/api/v1/ai/providers`);
-        assert.equal(response.status, 200);
-        const body = await response.json();
-        assert.equal(body.data.policy, "free-only");
-        assert.deepEqual(body.data.allowedModels, ["groq:llama"]);
-        assert.equal(body.data.providers.some((provider) => provider.id === "gemini"), true);
-      }, runtime);
-    });
-
     assert.equal(response.status, 503);
     assert.equal((await response.json()).error.code, "AI_SERVICE_UNAVAILABLE");
+  });
+
+  test("provider status is authenticated and never exposes secrets or endpoints", async () => {
+    const runtime = {
+      config: { discoverOnStart: true, freeOnlyMode: true },
+      providers: {
+        describe: () => [
+          { id: "groq", configured: true, discovery: { state: "succeeded" } },
+          { id: "gemini", configured: false, unconfiguredReason: "GEMINI_API_KEY is not set", discovery: { state: "never" } }
+        ]
+      },
+      models: {
+        list: () => [
+          { ref: "groq:llama", status: "available" },
+          { ref: "gemini:secret-model", status: "disabled" }
+        ]
+      }
+    };
+
+    await withServer({ async generate() {} }, async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/v1/ai/providers`);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.data.policy, "free-only");
+      assert.deepEqual(body.data.allowedModels, ["groq:llama"]);
+      assert.equal(body.data.providers.some((provider) => provider.id === "gemini"), true);
+    }, runtime);
   });
 });
 

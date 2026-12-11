@@ -302,36 +302,6 @@ test("nearby search rejects unsupported categories, coordinates and radii before
     }
   });
 
-  test("expanded nearby categories use bounded fixed filters", async () => {
-    let query;
-    const service = new OpenStreetMapPlacesService({
-      fetchImpl: async (url, options) => {
-        query = new URLSearchParams(options.body).get("data");
-        return Response.json({ elements: [] });
-      }
-    });
-
-    await service.searchNearby({
-      latitude: 14.72473,
-      longitude: -17.46769,
-      category: "transit",
-      radiusMeters: 2000
-    });
-    assert.match(query, /around:2000,14\.72473,-17\.46769/);
-    assert.match(query, /\[railway~"\^\(station\)\$"\]/);
-    assert.match(query, /\[amenity~"\^\(bus_station\)\$"\]/);
-    assert.match(query, /\[public_transport~"\^\(station\)\$"\]/);
-
-    await service.searchNearby({
-      latitude: 0,
-      longitude: 0,
-      category: "hospitals",
-      radiusMeters: 2000
-    });
-    assert.match(query, /around:2000,0,0/);
-    assert.match(query, /\[amenity~"\^\(hospital\)\$"\]/);
-  });
-
   for (const input of [
     { latitude: 0, longitude: 0, category: 'food"];way;out;' },
     { latitude: 91, longitude: 0, category: "pharmacy" },
@@ -343,6 +313,36 @@ test("nearby search rejects unsupported categories, coordinates and radii before
     });
   }
   assert.equal(called, false);
+});
+
+test("expanded nearby categories use bounded fixed filters", async () => {
+  let query;
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (url, options) => {
+      query = new URLSearchParams(options.body).get("data");
+      return Response.json({ elements: [] });
+    }
+  });
+
+  await service.searchNearby({
+    latitude: 14.72473,
+    longitude: -17.46769,
+    category: "transit",
+    radiusMeters: 2000
+  });
+  assert.match(query, /around:2000,14\.72473,-17\.46769/);
+  assert.match(query, /\[railway~"\^\(station\)\$"\]/);
+  assert.match(query, /\[amenity~"\^\(bus_station\)\$"\]/);
+  assert.match(query, /\[public_transport~"\^\(station\)\$"\]/);
+
+  await service.searchNearby({
+    latitude: 0,
+    longitude: 0,
+    category: "hospitals",
+    radiusMeters: 2000
+  });
+  assert.match(query, /around:2000,0,0/);
+  assert.match(query, /\[amenity~"\^\(hospital\)\$"\]/);
 });
 
 test("nearby search maps provider errors and malformed data safely", async () => {

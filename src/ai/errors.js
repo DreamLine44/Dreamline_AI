@@ -30,7 +30,7 @@ const KIND_POLICY = Object.freeze({
   [ErrorKind.TIMEOUT]: { retryable: true, fallbackEligible: true },
   [ErrorKind.NETWORK]: { retryable: true, fallbackEligible: true },
   [ErrorKind.CANCELLED]: { retryable: false, fallbackEligible: false },
-  [ErrorKind.INVALID_REQUEST]: { retryable: false, fallbackEligible: false },
+  [ErrorKind.INVALID_REQUEST]: { retryable: false, fallbackEligible: true },
   [ErrorKind.CONTEXT_LENGTH]: { retryable: false, fallbackEligible: true },
   [ErrorKind.MODEL_NOT_FOUND]: { retryable: false, fallbackEligible: true },
   [ErrorKind.CONTENT_FILTERED]: { retryable: false, fallbackEligible: false },

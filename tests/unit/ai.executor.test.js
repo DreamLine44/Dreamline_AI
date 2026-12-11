@@ -113,15 +113,22 @@ test("a provider that just failed with auth is skipped for its other models (cir
   assert.deepEqual({ ref: skipped.ref, why: skipped.reason }, { ref: "a:other", why: "provider_circuit_open" });
 });
 
-test("errors that no other model could fix stop everything at once (bad request, blocked content)", async () => {
-  for (const kind of [ErrorKind.INVALID_REQUEST, ErrorKind.CONTENT_FILTERED]) {
+test("provider-specific invalid requests fall back, while blocked content stops immediately", async () => {
+  {
     const { executor, clock } = rig();
-    const { operation, calls } = scripted({ "a:1": [E(kind)], "b:2": [OK()] }, clock);
+    const { operation, calls } = scripted({ "a:1": [E(ErrorKind.INVALID_REQUEST)], "b:2": [OK("b")] }, clock);
+    const out = await executor.run({ candidates: [cand("a", "1"), cand("b", "2")], operation });
+    assert.equal(out.result.text, "b");
+    assert.deepEqual(calls.map((c) => c.ref), ["a:1", "b:2"]);
+  }
+  {
+    const { executor, clock } = rig();
+    const { operation, calls } = scripted({ "a:1": [E(ErrorKind.CONTENT_FILTERED)], "b:2": [OK()] }, clock);
     const failure = await rejection(executor.run({ candidates: [cand("a", "1"), cand("b", "2")], operation }));
     assert.ok(failure instanceof RoutingFailure);
     assert.equal(failure.reason, "terminal_error");
-    assert.equal(failure.kind, kind);
-    assert.equal(calls.length, 1, `${kind}: the second model is never tried`);
+    assert.equal(failure.kind, ErrorKind.CONTENT_FILTERED);
+    assert.equal(calls.length, 1, "blocked content is never retried elsewhere");
   }
 });
 
@@ -308,12 +315,12 @@ test("stream: a stream that ends without a final event counts as invalid_respons
   assert.equal(events.at(-1).routing.attempts[0].errorKind, ErrorKind.INVALID_RESPONSE);
 });
 
-test("stream: terminal errors and exhaustion behave like the non-streaming path", async () => {
+test("stream: provider-specific invalid requests fall back and exhaustion stays bounded", async () => {
   const { executor, clock } = rig();
   const { open, calls } = streamOpen({ "a:1": [E(ErrorKind.INVALID_REQUEST)], "b:2": [[done()]] }, clock);
-  const failure = await rejection(collect(executor.runStream({ candidates: [cand("a", "1"), cand("b", "2")], open })));
-  assert.equal(failure.reason, "terminal_error");
-  assert.deepEqual(calls, ["a:1"]);
+  const events = await collect(executor.runStream({ candidates: [cand("a", "1"), cand("b", "2")], open }));
+  assert.equal(events.at(-1).routing.candidate.model.ref, "b:2");
+  assert.deepEqual(calls, ["a:1", "b:2"]);
 
   const r2 = rig({ config: { maxRetriesPerModel: 0 } });
   const s2 = streamOpen({ "a:1": [E(ErrorKind.TIMEOUT)], "b:2": [E(ErrorKind.TIMEOUT)] }, r2.clock);

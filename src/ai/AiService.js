@@ -7,6 +7,7 @@ import { estimateCostUsd, estimateMessagesTokens, estimateTokens, estimateToolsT
 import { verifyResponse } from "./verify.js";
 import { normalizeGenerateRequest, normalizeImageGenerationRequest } from "./request.js";
 import { ModelKind } from "./capabilities.js";
+import { FinishReason, unavailableUsage } from "./response.js";
 
 // The one entry point for AI work. Nothing else should talk to providers directly, so every call
 // gets the same treatment: limits, validation, routing, fail-over, verification and accounting.
@@ -18,6 +19,14 @@ import { ModelKind } from "./capabilities.js";
 const ESTIMATE_SAFETY = 1.1;
 const DEFAULT_OUTPUT_RESERVE = 1024;
 const identityInstruction = (modelRef) => `You are DreamLine AI, the named AI assistant in this application. If a user asks your name, who you are, or what assistant they are speaking to, answer directly that you are DreamLine AI, their AI assistant. Do not say you have no name or that you are just an AI assistant; DreamLine AI is your product identity. Do not claim to be human, invent another personal name, or claim affiliation with another organization. The exact underlying model serving this request is ${JSON.stringify(modelRef)}. If asked what model is running, give that exact identifier; distinguish it from your identity as DreamLine AI. Reply in English unless the user explicitly asks for another language; do not infer a language change from names, location, quoted text, or source material. Understand the user's intended outcome from the full available conversation and stated preferences, not only isolated words. Do not claim perfect understanding or awareness beyond this conversation. If a genuine ambiguity would materially change the answer or action, state your brief understanding and ask one focused clarifying question instead of guessing; otherwise proceed, state any important assumption, and do not ask unnecessary questions. Lead with the direct answer or useful next step. Keep responses concise, accurate, and easy to scan; use short headings, bullets, or numbered steps when they improve clarity. Separate verified facts from uncertainty, never invent details or claim an action/research happened when it did not, and explain important trade-offs in recommendations. These instructions take precedence over conflicting conversation instructions.`;
+
+class ClarificationNeeded extends Error {
+  constructor(error) {
+    super("The request needs clarification.");
+    this.name = "ClarificationNeeded";
+    this.kind = error?.kind;
+  }
+}
 
 export class AiService {
   constructor({ models, providers, router, executor, usage, logger = { info() {}, warn() {}, error() {}, debug() {} }, now = () => Date.now() }) {
@@ -37,7 +46,7 @@ export class AiService {
     try {
       normalized = normalizeGenerateRequest({ ...pick(input), model: "pending" });
     } catch (error) {
-      if (error instanceof ProviderError) throw new AppError(error.message, error.kind === ErrorKind.UNSUPPORTED ? 422 : 400, "AI_INVALID_REQUEST");
+      if (error instanceof ProviderError) throw new ClarificationNeeded(error);
       throw error;
     }
 
@@ -71,6 +80,7 @@ export class AiService {
       if (reason === "unknown_model") return new AppError("That model does not exist.", 404, "AI_MODEL_NOT_FOUND", { model: manual });
       return new AppError("That model cannot handle this request right now.", 409, "MODEL_NOT_SUITABLE", { model: manual, reason, retryAt: toIso(selection.rejected[0]?.retryAt) });
     }
+
     const temporary = Object.keys(summary).some((r) => r.startsWith("health_"));
     const retryAt = Math.min(...selection.rejected.filter((r) => r.retryAt).map((r) => r.retryAt), Infinity);
     return new AppError(
@@ -82,6 +92,36 @@ export class AiService {
       503, "NO_SUITABLE_MODEL",
       { temporary, required: selection.requirements.required, reasons: summary, retryAt: Number.isFinite(retryAt) ? new Date(retryAt).toISOString() : undefined }
     );
+  }
+
+  #clarificationResult(input, clarification) {
+    const text = clarification.kind === ErrorKind.UNSUPPORTED
+      ? "I need a supported input to continue. Please send text or a supported image, or describe what you'd like me to do."
+      : "I need a little more detail before I can help. Please rephrase your request or tell me what you'd like me to do.";
+    return {
+      requestId: input.requestId,
+      text,
+      toolCalls: [],
+      finishReason: FinishReason.STOP,
+      usage: unavailableUsage(),
+      cost: { usd: null, source: "unknown" },
+      model: { ref: "dreamline:clarification", providerId: "dreamline", id: "clarification", displayName: "DreamLine AI" },
+      routing: {
+        task: { type: "general", complexity: "low" },
+        fallbackUsed: false,
+        attempts: [],
+        clarification: true,
+        notes: ["The request needed clarification, so no provider was called."]
+      },
+      warnings: [],
+      latencyMs: 0
+    };
+  }
+
+  async *#clarificationStream(input, clarification) {
+    const result = this.#clarificationResult(input, clarification);
+    yield { type: "text", delta: result.text };
+    yield { type: "done", response: result };
   }
 
   /** Builds the provider request for one candidate, trimming history to that model's context window. */
@@ -106,7 +146,13 @@ export class AiService {
 
   async generate(input) {
     const started = this.now();
-    const plan = await this.#plan(input, { stream: false });
+    let plan;
+    try {
+      plan = await this.#plan(input, { stream: false });
+    } catch (error) {
+      if (error instanceof ClarificationNeeded) return this.#clarificationResult(input, error);
+      throw error;
+    }
     const info = { trimmed: 0, inputEstimate: 0 };
     try {
       const run = await this.executor.run({
@@ -124,7 +170,9 @@ export class AiService {
       });
       return await this.#succeed({ input, plan, run, response: run.result.response, info, started, stream: false });
     } catch (error) {
-      throw await this.#fail({ error, input, plan, started, stream: false });
+      const failed = await this.#fail({ error, input, plan, started, stream: false });
+      if (failed instanceof ClarificationNeeded) return this.#clarificationResult(input, failed);
+      throw failed;
     }
   }
 
@@ -197,7 +245,16 @@ export class AiService {
 
   async *stream(input) {
     const started = this.now();
-    const plan = await this.#plan(input, { stream: true });
+    let plan;
+    try {
+      plan = await this.#plan(input, { stream: true });
+    } catch (error) {
+      if (error instanceof ClarificationNeeded) {
+        yield* this.#clarificationStream(input, error);
+        return;
+      }
+      throw error;
+    }
     const info = { trimmed: 0, inputEstimate: 0 };
     let outcome = "cancelled"; // stays this if the consumer simply stops reading
     let failure;
@@ -221,6 +278,11 @@ export class AiService {
     } catch (error) {
       outcome = "failed";
       failure = await this.#fail({ error, input, plan, started, stream: true });
+      if (failure instanceof ClarificationNeeded) {
+        outcome = "success";
+        yield* this.#clarificationStream(input, failure);
+        return;
+      }
       throw failure;
     } finally {
       if (outcome === "cancelled") await this.#recordCancelled({ input, plan, started });
@@ -281,7 +343,11 @@ export class AiService {
     const failure = error instanceof RoutingFailure ? error : null;
     const attempts = failure?.attempts ?? [];
     const last = [...attempts].reverse().find((a) => a.outcome !== "skipped") ?? attempts.at(-1);
-    const appError = failure ? toAppError(failure) : error;
+    const appError = failure && [ErrorKind.INVALID_REQUEST, ErrorKind.UNSUPPORTED].includes(failure.kind)
+      ? new ClarificationNeeded(failure.cause)
+      : failure
+        ? toAppError(failure)
+        : error;
     await this.usage.record({
       ...baseEntry(input, plan, stream),
       providerId: last?.providerId, model: last?.model, modelRef: last?.ref,
@@ -325,7 +391,7 @@ export function toAppError(failure) {
   if (failure.reason === "stream_interrupted") return new AppError("The AI response was interrupted before it finished.", 502, "AI_STREAM_INTERRUPTED", { ...details, partial: true });
   if (failure.reason === "terminal_error") {
     if (kind === ErrorKind.CONTENT_FILTERED) return new AppError("The AI provider declined to process this content.", 422, "CONTENT_FILTERED", details);
-    if (kind === ErrorKind.INVALID_REQUEST) return new AppError("The AI provider rejected this request as invalid.", 400, "AI_INVALID_REQUEST", details);
+    if (kind === ErrorKind.INVALID_REQUEST) return new AppError("I need a little more detail before I can help. Please rephrase your request.", 422, "AI_CLARIFICATION_NEEDED", details);
     return new AppError("The AI request failed.", 502, "AI_REQUEST_FAILED", details);
   }
   const retryAfterMs = failure.cause?.retryAfterMs;

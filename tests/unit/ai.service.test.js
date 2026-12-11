@@ -149,13 +149,14 @@ test("when every provider fails the error is honest, bounded, secret-free and re
   });
 });
 
-test("a request the provider calls invalid is reported as such and is NOT sent to other providers", async () => {
+test("a provider-specific invalid request falls back to another provider", async () => {
   await inWorld({}, async ({ service, b, counts }) => {
     b.groq.chat = fail(400, "unsupported parameter 'seed'");
-    const err = await rejection(service.generate(hello()));
-    assert.deepEqual({ s: err.statusCode, c: err.code }, { s: 400, c: "AI_INVALID_REQUEST" });
-    assert.equal(counts.openrouter, 0);
-    assert.ok(!err.message.includes("seed"), "provider text is not echoed to the user");
+    const result = await service.generate(hello());
+    assert.equal(result.text, "openrouter says hi");
+    assert.equal(result.routing.fallbackUsed, true);
+    assert.equal(counts.groq, 1);
+    assert.equal(counts.openrouter, 1);
   });
 });
 
@@ -357,12 +358,39 @@ test("a failure to record usage never breaks the user's request", async () => {
 
 /* ------------------------------ bad input ----------------------------- */
 
-test("invalid input is rejected before anything is routed", async () => {
+test("ambiguous input receives a clarification instead of an invalid-request error", async () => {
   await inWorld({}, async ({ service, counts }) => {
-    assert.deepEqual([(await rejection(service.generate({ messages: [] }))).code, (await rejection(service.generate({ messages: [{ role: "user", content: "x" }], temperature: 9 }))).code], ["AI_INVALID_REQUEST", "AI_INVALID_REQUEST"]);
-    const audio = await rejection(service.generate({ messages: [{ role: "user", content: [{ type: "audio", mimeType: "audio/wav", data: "AAAA" }] }] }));
-    assert.deepEqual({ s: audio.statusCode, c: audio.code }, { s: 422, c: "AI_INVALID_REQUEST" });
+    const empty = await service.generate({ messages: [] });
+    const temperature = await service.generate({ messages: [{ role: "user", content: "x" }], temperature: 9 });
+    const audio = await service.generate({ messages: [{ role: "user", content: [{ type: "audio", mimeType: "audio/wav", data: "AAAA" }] }] });
+    assert.match(empty.text, /more detail/i);
+    assert.match(temperature.text, /rephrase/i);
+    assert.match(audio.text, /supported input/i);
+    assert.equal(empty.routing.clarification, true);
+    assert.equal(temperature.routing.clarification, true);
+    assert.equal(audio.routing.clarification, true);
     assert.deepEqual(counts, { groq: 0, openrouter: 0, gemini: 0 });
+  });
+});
+
+test("streaming ambiguous input yields a clarification without calling a provider", async () => {
+  await inWorld({}, async ({ service, counts }) => {
+    const events = await collect(service.stream({ messages: [] }));
+    assert.equal(events[0].type, "text");
+    assert.match(events[0].delta, /more detail/i);
+    assert.equal(events.at(-1).type, "done");
+    assert.equal(events.at(-1).response.routing.clarification, true);
+    assert.deepEqual(counts, { groq: 0, openrouter: 0, gemini: 0 });
+  });
+});
+
+test("when every provider rejects a request, the result asks for clarification instead of claiming invalid", async () => {
+  await inWorld({}, async ({ service, b }) => {
+    b.groq.chat = fail(400, "unsupported parameter");
+    b.openrouter.chat = fail(400, "unsupported parameter");
+    const result = await service.generate(hello());
+    assert.match(result.text, /more detail/i);
+    assert.equal(result.routing.clarification, true);
   });
 });
 

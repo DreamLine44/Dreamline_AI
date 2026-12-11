@@ -160,22 +160,22 @@ test("weather route reports missing provider configuration", async () => {
     assert.equal(response.status, 503);
     assert.equal((await response.json()).error.code, "WEATHER_UNAVAILABLE");
   });
+});
 
-  test("forecast route is bounded, explicit and authenticated", async () => {
-    let received;
-    const weather = {
-      configured: true,
-      async forecast(input) {
-        received = input;
-        return { location: "Dakar", periods: [{ at: "2025-01-01T00:00:00.000Z", condition: "clear", temperatureC: 29 }] };
-      }
-    };
-    await withServer({ weather }, async ({ baseUrl }) => {
-      const response = await post(`${baseUrl}/forecast`, { latitude: 14.72, longitude: -17.47 });
-      assert.equal(response.status, 200);
-      assert.deepEqual(received, { latitude: 14.72, longitude: -17.47 });
-      assert.equal((await response.json()).data.location, "Dakar");
-    });
+test("forecast route is bounded, explicit and authenticated", async () => {
+  let received;
+  const weather = {
+    configured: true,
+    async forecast(input) {
+      received = input;
+      return { location: "Dakar", periods: [{ at: "2025-01-01T00:00:00.000Z", condition: "clear", temperatureC: 29 }] };
+    }
+  };
+  await withServer({ weather }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/forecast`, { latitude: 14.72, longitude: -17.47 });
+    assert.equal(response.status, 200);
+    assert.deepEqual(received, { latitude: 14.72, longitude: -17.47 });
+    assert.equal((await response.json()).data.location, "Dakar");
   });
 });
 
