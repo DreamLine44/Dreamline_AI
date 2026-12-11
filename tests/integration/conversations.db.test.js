@@ -66,7 +66,7 @@ describe("conversations against a real MongoDB", { skip }, () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ content: "Remember this" })
     });
-    assert.equal(turn.status, 200);
+    assert.equal(turn.status, 200, JSON.stringify(await turn.clone().json()));
     assert.equal((await turn.json()).data.assistantMessage.content, "Stored response");
 
     const stored = await Conversation.findById(conversation.id).lean();

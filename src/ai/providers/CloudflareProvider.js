@@ -6,6 +6,10 @@ export const CLOUDFLARE_DEFAULT_BASE_URL = "https://api.cloudflare.com/client/v4
 const MODEL_PAGE_SIZE = 50;
 const MAX_MODEL_PAGES = 20;
 
+export function normalizeCloudflareBaseUrl(raw) {
+  return raw.replace(/\/+$/, "").replace(/\/accounts\/[^/]+\/ai\/v1$/i, "");
+}
+
 // Cloudflare's model-search endpoint documents its result items as an untyped object, so model
 // metadata parsing here is deliberately tolerant: we read what is present and never invent the
 // rest. Capabilities Cloudflare does not state stay unset (the operator can declare them in the
@@ -15,7 +19,7 @@ export class CloudflareProvider extends OpenAICompatibleProvider {
     super({ id: "cloudflare", displayName: "Cloudflare Workers AI", ...options });
     this.accountId = accountId;
     this.apiToken = apiToken;
-    this.baseUrl = baseUrl;
+    this.baseUrl = normalizeCloudflareBaseUrl(baseUrl);
     this.gatewayId = gatewayId;
   }
 

@@ -19,12 +19,16 @@ const server = createServer(app);
 
 let shuttingDown = false;
 const discoveryAbort = new AbortController();
+let discoveryLoop;
+let freeModelLoop;
 
 async function shutdown(signal, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info("Shutdown requested", { signal });
   discoveryAbort.abort(); // do not let a slow provider hold the process open
+  discoveryLoop?.stop();
+  freeModelLoop?.stop();
 
   server.close(async (error) => {
     if (error) logger.error("HTTP server close failed", { error: error.message });
@@ -76,15 +80,23 @@ async function start() {
   });
 
   // Model discovery talks to external providers, so it never blocks or fails startup.
-  if (ai.config.discoverOnStart && ai.providers.configured().length) {
-    ai.providers
-      .discoverModels({ signal: discoveryAbort.signal })
-      .then(() => {
-        const dangling = ai.models.danglingDefaults();
-        if (dangling.length) logger.warn("Configured default models are not known to any provider", { refs: dangling });
-      })
-      .catch((error) => logger.error("Model discovery crashed", { error: error?.message }));
+  if (ai.providers.configured().length) {
+    discoveryLoop = ai.providers.startDiscoveryLoop({
+      intervalMs: ai.config.freeOnly.discoveryIntervalMs,
+      signal: discoveryAbort.signal,
+      immediate: ai.config.discoverOnStart
+    });
+    if (ai.config.discoverOnStart) {
+      discoveryLoop.initial
+        .then(() => {
+          const dangling = ai.models.danglingDefaults();
+          if (dangling.length) logger.warn("Configured default models are not known to any provider", { refs: dangling });
+        })
+        .catch((error) => logger.error("Model discovery crashed", { error: error?.message }));
+    }
   }
+  freeModelLoop = ai.freeModels;
+  ai.freeModels.start({ signal: discoveryAbort.signal });
 }
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

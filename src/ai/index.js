@@ -11,6 +11,8 @@ import { OpenRouterProvider } from "./providers/OpenRouterProvider.js";
 import { UnoRouterProvider } from "./providers/UnoRouterProvider.js";
 import { FallbackExecutor } from "./routing/FallbackExecutor.js";
 import { ModelRouter } from "./routing/ModelRouter.js";
+import { FreeModelCatalog } from "./free/FreeModelCatalog.js";
+import { FreeModelPolicy } from "./free/FreeModelPolicy.js";
 import { MemoryUsageStore } from "./usage/stores.js";
 import { UsageService } from "./usage/UsageService.js";
 
@@ -44,14 +46,25 @@ export function createAiRuntime({ config, fetchImpl = globalThis.fetch, logger, 
     providers.register(new GenericOpenAIProvider({ id: custom.id, displayName: custom.displayName, baseUrl: custom.baseUrl, apiKey: custom.apiKey || undefined, maxTokensParam: custom.maxTokensParam, imageInput: custom.imageInput, ...shared }));
   }
 
+  const freeModels = new FreeModelPolicy({
+    catalog: new FreeModelCatalog({
+      fetchImpl,
+      timeoutMs: cfg.discoveryTimeoutMs,
+      refreshIntervalMs: cfg.freeOnly.refreshIntervalMs,
+      logger
+    }),
+    enabled: cfg.freeOnlyMode,
+    logger
+  });
+
   const health = new HealthMonitor({
     now: clock?.now ? () => clock.now() : undefined,
     breaker: { failureThreshold: cfg.breaker.failureThreshold, cooldownMs: cfg.breaker.cooldownMs, maxCooldownMs: Math.max(cfg.breaker.cooldownMs * 10, 300_000) }
   });
-  const router = new ModelRouter({ models, providers, health, routing: cfg.routing });
+  const router = new ModelRouter({ models, providers, health, routing: cfg.routing, freePolicy: freeModels });
   const executor = new FallbackExecutor({ health, config: cfg.executor, clock, random, logger });
   const usage = new UsageService({ store: usageStore ?? new MemoryUsageStore(), limits: cfg.usage.limits, logger });
   const service = new AiService({ models, providers, router, executor, usage, logger });
 
-  return Object.freeze({ config: cfg, providers, models, health, router, usage, service });
+  return Object.freeze({ config: cfg, providers, models, health, router, usage, service, freeModels });
 }

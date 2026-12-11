@@ -48,6 +48,31 @@ export class ProviderRegistry {
     );
   }
 
+  startDiscoveryLoop({ intervalMs, signal, immediate = true } = {}) {
+    let timer;
+    let initial;
+    let running = false;
+    const run = async () => {
+      if (running) return [];
+      running = true;
+      try {
+        return await this.discoverModels({ signal });
+      } finally {
+        running = false;
+      }
+    };
+    if (immediate) initial = run();
+    timer = setInterval(run, intervalMs);
+    timer.unref?.();
+    return {
+      initial: initial ?? Promise.resolve([]),
+      stop: () => {
+        if (timer) clearInterval(timer);
+        timer = undefined;
+      }
+    };
+  }
+
   /** Safe summary (no credentials) for diagnostics and future admin endpoints. */
   describe() {
     return this.list().map((provider) => ({ ...provider.describe(), discovery: this.models.discoveryState(provider.id) }));

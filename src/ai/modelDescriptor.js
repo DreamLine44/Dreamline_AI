@@ -33,6 +33,9 @@ export function makeModelDescriptor({
 
 // OpenRouter prices are USD-per-token strings; negative values mean "varies" (e.g. auto-router).
 export function perMillionTokens(perTokenString) {
+  if (perTokenString === null || perTokenString === undefined) return undefined;
+  if (typeof perTokenString === "string" && !perTokenString.trim()) return undefined;
+  if (typeof perTokenString !== "string" && typeof perTokenString !== "number") return undefined;
   const value = Number(perTokenString);
   return Number.isFinite(value) && value >= 0 ? Number((value * 1_000_000).toFixed(6)) : undefined;
 }

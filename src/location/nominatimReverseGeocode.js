@@ -21,24 +21,28 @@ function normalizeLocation(payload, precise) {
     throw new AppError("Nominatim returned an invalid location result.", 502, "REVERSE_GEOCODE_INVALID_RESPONSE");
   }
   const address = payload.address;
-  const locality = safePart(address.city ?? address.town ?? address.village ?? address.municipality ?? address.county);
+  const locality = safePart(address.city ?? address.town ?? address.village ?? address.municipality);
+  const administrativeArea = safePart(address.county ?? address.city_district ?? address.state_district);
   const region = safePart(address.state ?? address.region ?? address.province);
   const country = safePart(address.country);
-  const street = precise
-    ? [safePart(address.house_number), safePart(address.road ?? address.pedestrian ?? address.residential)].filter(Boolean).join(" ")
+  const road = precise ? safePart(address.road ?? address.pedestrian ?? address.residential) : null;
+  const street = road
+    ? [safePart(address.house_number), road].filter(Boolean).join(" ")
     : null;
   const neighbourhood = precise ? safePart(address.neighbourhood ?? address.suburb ?? address.quarter) : null;
   const countryCode = typeof address.country_code === "string" && /^[a-z]{2}$/i.test(address.country_code)
     ? address.country_code.toUpperCase()
     : null;
-  const label = [...new Set([street, neighbourhood, locality, region, country].filter(Boolean))].join(", ");
+  const label = [...new Set([street, neighbourhood, locality, administrativeArea, region, country].filter(Boolean))].join(", ");
   if (!label) {
     throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");
   }
+  const precision = street ? "address" : "area";
   return {
     label,
-    precision: precise ? "address" : "area",
+    precision,
     ...(locality ? { locality } : {}),
+    ...(administrativeArea ? { administrativeArea } : {}),
     ...(street ? { street } : {}),
     ...(neighbourhood ? { neighbourhood } : {}),
     ...(region ? { region } : {}),
@@ -78,9 +82,9 @@ export class NominatimReverseGeocodeService {
     const url = new URL(REVERSE_ENDPOINT);
     url.search = new URLSearchParams({
       format: "jsonv2",
-      lat: String(precise ? latitude : Number(latitude.toFixed(2))),
-      lon: String(precise ? longitude : Number(longitude.toFixed(2))),
-      zoom: precise ? "18" : "10",
+      lat: String(precise ? latitude : Number(latitude.toFixed(3))),
+      lon: String(precise ? longitude : Number(longitude.toFixed(3))),
+      zoom: precise ? "18" : "14",
       addressdetails: "1",
       "accept-language": "en"
     }).toString();

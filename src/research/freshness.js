@@ -5,8 +5,11 @@ const QUESTION_WORD = /\b(?:who|what|when|where|how|result|winner|winning|leadin
 const GENERAL_ELECTION_EXPLANATION = /\bhow\s+(?:do|does)\s+(?:an?\s+)?(?:election|elections|voting)\s+(?:work|happen|operate)\b|\bcomo\s+funciona(?:n)?\s+(?:(?:una?|las?)\s+)?(?:eleccion(?:es)?|votacion)\b/i;
 const CURRENT_OFFICEHOLDER_QUESTION = /\b(?:who\s+is|who's|name\s+of|quien\s+es|nombre\s+del?)\b.*\b(?:president|prime\s+minister|governor|mayor|presidente|presidenta|ministro|ministra|gobernador|gobernadora|alcalde|alcaldesa)\b/i;
 const FOLLOW_UP_RESULTS_QUESTION = /\b(?:what(?:'s|\s+is|\s+are)?|what\s+about|how\s+about|and|who\s+won|que\s+hay\s+de|y|quien\s+gano)\b.{0,50}\b(?:results?|resultados?)\b/i;
-const LOCAL_ENVIRONMENT_QUESTION = /\b(?:around\s+me|near\s+me|nearby|what(?:'s|\s+is)\s+happening\s+(?:around|near)|nearest\s+(?:hospital|pharmacy|restaurant|clinic|fuel\s+station)|(?:restaurants?|hospitals?|pharmacies|events?)\s+(?:nearby|near\s+me|around\s+me)|cerca\s+de\s+mi|alrededor\s+de\s+mi|mas\s+cercan[oa](?:\s+de\s+mi)?|que\s+hay\s+cerca)\b/i;
+const LOCAL_ENVIRONMENT_QUESTION = /\b(?:around\s+me|near\s+me|nearby|near\s+(?:my\s+)?(?:current\s+)?(?:location|position)|around\s+(?:my\s+)?(?:current\s+)?(?:location|position)|near\s+here|around\s+here|near\s+where\s+i\s+am|around\s+where\s+i\s+am|close\s+to\s+(?:me|where\s+i\s+am)|in\s+my\s+(?:area|vicinity)|what(?:'s|\s+is)\s+happening\s+(?:around|near)|nearest\s+(?:hospital|pharmacy|restaurant|clinic|fuel\s+station)|(?:restaurants?|hospitals?|pharmacies|events?)\s+(?:nearby|near\s+me|around\s+me)|cerca\s+de\s+mi|alrededor\s+de\s+mi|mas\s+cercan[oa](?:\s+de\s+mi)?|que\s+hay\s+cerca|por\s+aqui|aqui\s+cerca|cerca\s+de\s+aqui|cerca\s+de\s+donde\s+estoy)\b/i;
 const LOCATION_AREA_QUESTION = /\b(?:where\s+am\s+i(?:\s+(?:right\s+)?now)?|what(?:'s|\s+is)\s+my\s+location|donde\s+estoy(?:\s+ahora)?|cual\s+es\s+mi\s+ubicacion|donde\s+me\s+encuentro)\b/i;
+const DEVICE_MOVEMENT_QUESTION = /\b(?:am\s+i\s+(?:moving|stationary|walking|running|traveling|travelling|in\s+(?:a\s+)?vehicle)|is\s+my\s+(?:device|phone)\s+moving|have\s+i\s+(?:moved|been\s+moving)|did\s+i\s+move|how\s+fast\s+am\s+i\s+(?:moving|going)|what(?:'s|\s+is)\s+my\s+(?:current\s+)?speed|my\s+(?:movement|speed)|which\s+direction\s+am\s+i\s+(?:facing|heading)|what\s+direction\s+am\s+i\s+facing|am\s+i\s+going\s+(?:somewhere|anywhere)|me\s+estoy\s+moviendo|estoy\s+en\s+movimiento|a\s+que\s+velocidad\s+voy|hacia\s+donde\s+estoy\s+mirando)\b/i;
+const GENERIC_NEARBY_PLACES_QUESTION = /\b(?:places?|business(?:es)?|shops?|stores?|landmarks?|services?|locations?|lugares?|sitios?|negocios?|tiendas?|servicios?|locales?|puntos?\s+de\s+interes)\b/i;
+const LOCAL_PROXIMITY_CUE = /\b(?:nearest|closest|nearby|near\s+(?:me|here|where\s+i\s+am|my\s+(?:current\s+)?(?:location|position))|around\s+(?:me|here|where\s+i\s+am|my\s+(?:current\s+)?(?:location|position))|close\s+to\s+(?:me|where\s+i\s+am)|in\s+my\s+(?:area|vicinity)|cerca\s+de\s+mi|alrededor\s+de\s+mi|mas\s+cercan[oa](?:\s+de\s+mi)?|cerca\s+de\s+aqui|aqui\s+cerca|por\s+aqui|cerca\s+de\s+donde\s+estoy)\b/i;
 const LOCAL_WEATHER_QUESTION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b.{0,40}\b(?:here|near\s+me|around\s+me|where\s+i\s+am|aqui|cerca\s+de\s+mi|donde\s+estoy)\b|\b(?:is\s+it|will\s+it\s+be)\s+rain(?:ing)?\s+(?:here|near\s+me|where\s+i\s+am)\b|\b(?:what(?:'s|\s+is)|how(?:'s|\s+is))\s+(?:the\s+)?weather(?:\s+like)?\b|\b(?:que|como)\s+tiempo\s+hace(?:\s+(?:aqui|cerca\s+de\s+mi))?\b|\b(?:va\s+a\s+llover|llueve)\s+(?:aqui|cerca\s+de\s+mi)\b/i;
 const WEATHER_QUESTION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b/i;
 const EXPLICIT_WEATHER_LOCATION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b.{0,50}\b(?:in|for|en|para)\s+(?:(?:the|el|la)\s+)?(?!my\b|our\b|this\b|that\b|area\b|location\b|city\b|town\b|zona\b|ubicacion\b|aqui\b|here\b|near\b)[a-z][a-z'-]{2,}\b/i;
@@ -42,8 +45,13 @@ export function requiresLocationContext(value) {
   const text = normalizeText(value);
   return LOCAL_ENVIRONMENT_QUESTION.test(text) ||
     LOCATION_AREA_QUESTION.test(text) ||
+    DEVICE_MOVEMENT_QUESTION.test(text) ||
     (LOCAL_WEATHER_QUESTION.test(text) && !hasExplicitWeatherLocation(text)) ||
     requestedNearbyCategory(text) !== null;
+}
+
+export function requiresDeviceMovementContext(value) {
+  return typeof value === "string" && DEVICE_MOVEMENT_QUESTION.test(normalizeText(value));
 }
 
 export function requiresLocationArea(value) {
@@ -52,12 +60,9 @@ export function requiresLocationArea(value) {
 
 export function requestedNearbyCategory(value) {
   if (typeof value !== "string") return null;
-  const words = normalizeText(value).match(/[a-z]+/g) ?? [];
-  if (!words.some((word) => ["nearest", "closest", "nearby", "cercano", "cercana", "cercanos", "cercanas"].includes(word)) &&
-      !(words.includes("near") && words.includes("me")) &&
-      !(words.includes("around") && words.includes("me")) &&
-      !(words.includes("cerca") && words.includes("de") && words.includes("mi")) &&
-      !(words.includes("mas") && words.some((word) => ["cercano", "cercana"].includes(word)))) return null;
+  const text = normalizeText(value);
+  const words = text.match(/[a-z]+/g) ?? [];
+  if (!LOCAL_PROXIMITY_CUE.test(text)) return null;
   if (words.some((word) => ["hospital", "hospitals"].includes(word))) return "hospitals";
   if (words.some((word) => ["pharmacy", "pharmacies", "farmacia", "farmacias"].includes(word))) return "pharmacy";
   if (words.some((word) => ["restaurant", "restaurants", "cafe", "cafes", "restaurante", "restaurantes", "cafeteria"].includes(word))) return "food";
@@ -70,6 +75,11 @@ export function requestedNearbyCategory(value) {
   if (words.some((word) => ["park", "parks", "parque", "parques"].includes(word))) return "parks";
   if ((words.includes("bus") && words.includes("station")) || (words.includes("estacion") && words.includes("autobus"))) return "transit";
   if ((words.includes("post") && words.includes("office")) || (words.includes("oficina") && words.includes("correos"))) return "post_offices";
+  if (
+    GENERIC_NEARBY_PLACES_QUESTION.test(text) ||
+    (/\bwhat(?:'s|\s+is)?\s+(?:around|near|nearby)\b/i.test(text) && !/\bwhat(?:'s|\s+is)?\s+happening\b/i.test(text)) ||
+    (/\bque\s+hay\s+(?:cerca|alrededor|por\s+aqui)\b/i.test(text))
+  ) return "places";
   return null;
 }
 

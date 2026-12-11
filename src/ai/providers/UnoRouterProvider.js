@@ -196,13 +196,26 @@ export class UnoRouterProvider extends OpenAICompatibleProvider {
       capabilities[Capability.IMAGE_GENERATION] = Confidence.DECLARED;
     }
 
+    const inputPrice = typeof model.input_price === "number" && Number.isFinite(model.input_price) ? model.input_price : undefined;
+    const outputPrice = typeof model.output_price === "number" && Number.isFinite(model.output_price) ? model.output_price : undefined;
+    const pricing = Number.isFinite(inputPrice) && Number.isFinite(outputPrice)
+      ? {
+          currency: "USD",
+          inputPerMillionTokens: inputPrice,
+          outputPerMillionTokens: outputPrice,
+          source: "provider",
+          freeEligible: model.is_free === true
+        }
+      : undefined;
+
     return makeModelDescriptor({
       id: raw.id,
       displayName: model.name ?? model.model_name,
       kind,
       contextWindow: model.context_length,
       maxOutputTokens: model.max_output_tokens,
-      capabilities
+      capabilities,
+      pricing
     });
   }
 }

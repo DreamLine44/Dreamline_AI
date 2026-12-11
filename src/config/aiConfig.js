@@ -122,7 +122,7 @@ function validateRouting(routing, providerIds) {
 
 export function validateModelsConfig(json, { builtinIds = BUILTIN_PROVIDER_IDS } = {}) {
   if (!isObj(json)) throw new AiConfigError("The models config must be a JSON object.");
-  only(json, ["allowlist", "blocklist", "defaults", "models", "customProviders", "routing"], "models config");
+  only(json, ["allowlist", "blocklist", "defaults", "models", "customProviders", "routing", "freeOnly"], "models config");
 
   const allowlist = patternList(json.allowlist, "allowlist");
   const blocklist = patternList(json.blocklist, "blocklist");
@@ -207,7 +207,18 @@ export function validateModelsConfig(json, { builtinIds = BUILTIN_PROVIDER_IDS }
   }
 
   const routing = validateRouting(json.routing, providerIds);
-  return { allowlist, blocklist, defaults, models, customProviders, routing };
+  const freeOnly = { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 6 * 60 * 60 * 1000 };
+  if (json.freeOnly !== undefined) {
+    if (!isObj(json.freeOnly)) throw new AiConfigError("freeOnly must be an object.");
+    only(json.freeOnly, ["refreshIntervalMs", "discoveryIntervalMs"], "freeOnly");
+    for (const key of ["refreshIntervalMs", "discoveryIntervalMs"]) {
+      if (json.freeOnly[key] !== undefined && (!Number.isInteger(json.freeOnly[key]) || json.freeOnly[key] < 60_000 || json.freeOnly[key] > 7 * 24 * 60 * 60 * 1000)) {
+        throw new AiConfigError(`freeOnly.${key} must be a whole number between 60000 and 604800000.`);
+      }
+      if (json.freeOnly[key] !== undefined) freeOnly[key] = json.freeOnly[key];
+    }
+  }
+  return { allowlist, blocklist, defaults, models, customProviders, routing, freeOnly };
 }
 
 export function loadAiConfig(source = process.env, { isProduction = false, readFileSync = fs.readFileSync } = {}) {
@@ -221,7 +232,15 @@ export function loadAiConfig(source = process.env, { isProduction = false, readF
   const gatewayId = str(source, "CLOUDFLARE_AI_GATEWAY_ID");
   if (gatewayId && !/^[A-Za-z0-9_-]{1,64}$/.test(gatewayId)) throw new AiConfigError("CLOUDFLARE_AI_GATEWAY_ID contains invalid characters.");
 
-  let models = { allowlist: [], blocklist: [], defaults: { slots: {}, providers: {} }, models: [], customProviders: [], routing: { providerPriority: [], modelPriority: [], outputReserve: undefined, weights: {} } };
+  let models = {
+    allowlist: [],
+    blocklist: [],
+    defaults: { slots: {}, providers: {} },
+    models: [],
+    customProviders: [],
+    routing: { providerPriority: [], modelPriority: [], outputReserve: undefined, weights: {} },
+    freeOnly: { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 6 * 60 * 60 * 1000 }
+  };
   const modelsPath = str(source, "AI_MODELS_CONFIG_PATH");
   if (modelsPath) {
     let text;
@@ -260,6 +279,7 @@ export function loadAiConfig(source = process.env, { isProduction = false, readF
     streamIdleTimeoutMs: int(source, "AI_STREAM_IDLE_TIMEOUT_MS", 30_000, { min: 1000, max: 300_000 }),
     discoveryTimeoutMs: int(source, "AI_DISCOVERY_TIMEOUT_MS", 15_000, { min: 1000, max: 120_000 }),
     discoverOnStart: bool(source, "AI_DISCOVER_ON_START", true),
+    freeOnlyMode: bool(source, "FREE_ONLY_MODE", true),
     providers: Object.freeze({
       groq: Object.freeze({ apiKey: str(source, "GROQ_API_KEY"), baseUrl: baseUrl(source, "GROQ_BASE_URL", undefined, ctx) }),
       gemini: Object.freeze({ apiKey: str(source, "GEMINI_API_KEY"), baseUrl: baseUrl(source, "GEMINI_BASE_URL", undefined, ctx) }),
@@ -294,6 +314,7 @@ export function loadAiConfig(source = process.env, { isProduction = false, readF
       })
     }),
     routing: Object.freeze(models.routing),
+    freeOnly: Object.freeze(models.freeOnly),
     customProviders: Object.freeze(customProviders),
     models: Object.freeze({
       allowlist: Object.freeze(models.allowlist),
@@ -311,6 +332,7 @@ export function describeAiConfig(config) {
     requestTimeoutMs: config.requestTimeoutMs,
     streamIdleTimeoutMs: config.streamIdleTimeoutMs,
     discoverOnStart: config.discoverOnStart,
+    freeOnlyMode: config.freeOnlyMode,
     providers: {
       groq: { configured: Boolean(config.providers.groq.apiKey) },
       gemini: { configured: Boolean(config.providers.gemini.apiKey) },
@@ -320,6 +342,7 @@ export function describeAiConfig(config) {
     },
     customProviders: config.customProviders.map((p) => ({ id: p.id, baseUrl: p.baseUrl })),
     routing: { providerPriority: config.routing.providerPriority, modelPriority: config.routing.modelPriority },
+    freeOnly: { ...config.freeOnly },
     retry: { ...config.executor },
     breaker: { ...config.breaker },
     usage: { retentionDays: config.usage.retentionDays, limits: { ...config.usage.limits } },

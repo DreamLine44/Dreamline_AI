@@ -440,6 +440,291 @@ test("chat attachments require consent, reach the AI as multimodal parts, and ar
   });
 });
 
+test("motion telemetry is validated, included as one-turn context, and distinguishes missing sensors from stationary", async () => {
+  const store = new FakeConversationStore();
+  const receivedInputs = [];
+  const ai = {
+    async generate(input) {
+      receivedInputs.push(input);
+      return { text: "I can only use the telemetry supplied for this message." };
+    }
+  };
+  const timestamp = new Date().toISOString();
+  const supportedMotion = {
+    motionSupported: true,
+    activitySource: "motion_sensor",
+    deviceFormFactor: "mobile",
+    activityState: "WALKING",
+    motionSignal: "motion_detected",
+    orientation: "upright",
+    headingDegrees: 45,
+    compassDirection: "NE",
+    speedKmh: 4.2,
+    movementVariance: 0.13,
+    capturedAt: timestamp
+  };
+  const unsupportedMotion = {
+    ...supportedMotion,
+    motionSupported: false,
+    activitySource: "unknown",
+    deviceFormFactor: "desktop",
+    activityState: "UNKNOWN",
+    motionSignal: "uncertain",
+    orientation: "unknown",
+    headingDegrees: null,
+    compassDirection: null,
+    speedKmh: null,
+    movementVariance: null
+  };
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const conversationUrl = `${baseUrl}/${created.data.conversation.id}/messages`;
+    const walking = await post(conversationUrl, { content: "Am I moving?", motion: supportedMotion });
+    assert.equal(walking.status, 200);
+    const walkingContext = receivedInputs[0].messages.find((message) =>
+      message.role === "system" && message.content.includes("short-lived motion and device telemetry")
+    );
+    assert.ok(walkingContext);
+    assert.match(walkingContext.content, /"activityState":"WALKING"/);
+    assert.match(walkingContext.content, /"speedKmh":4\.2/);
+
+    const desktop = await post(conversationUrl, {
+      content: "Am I moving?",
+      motion: unsupportedMotion,
+      locationContext: {
+        latitude: 13.4,
+        longitude: -16.7,
+        accuracy: 18,
+        timestamp,
+        movementState: "uncertain",
+        movementSource: "unknown",
+        speedKmh: null,
+        headingDegrees: null
+      }
+    });
+    assert.equal(desktop.status, 200);
+    const desktopContext = receivedInputs[1].messages.find((message) =>
+      message.role === "system" && message.content.includes("device capability status")
+    );
+    assert.ok(desktopContext);
+    assert.match(desktopContext.content, /desktop device/);
+    assert.match(desktopContext.content, /Missing sensor data does not mean the user is stationary/);
+    assert.equal(desktopContext.content.includes('"activityState":"STATIONARY"'), false);
+
+    const gpsEstimate = {
+      ...unsupportedMotion,
+      activitySource: "location_speed",
+      deviceFormFactor: "mobile",
+      activityState: "WALKING",
+      speedKmh: 4.2
+    };
+    const gpsResponse = await post(conversationUrl, { content: "Am I walking?", motion: gpsEstimate });
+    assert.equal(gpsResponse.status, 200);
+    const gpsContext = receivedInputs[2].messages.find((message) =>
+      message.role === "system" && message.content.includes("GPS speed and movement estimate")
+    );
+    assert.ok(gpsContext);
+    assert.match(gpsContext.content, /"activitySource":"location_speed"/);
+    assert.match(gpsContext.content, /"activityState":"WALKING"/);
+
+    const invalid = await post(conversationUrl, {
+      content: "Am I moving?",
+      motion: { ...supportedMotion, speedKmh: 2000 }
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, "INVALID_MOTION_CONTEXT");
+  });
+});
+
+test("location movement estimates reach the assistant with their evidence and uncertainty", async () => {
+  const store = new FakeConversationStore();
+  const receivedInputs = [];
+  const ai = {
+    async generate(input) {
+      receivedInputs.push(input);
+      return { text: "I will report only the supplied location evidence." };
+    }
+  };
+  const timestamp = new Date().toISOString();
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const conversationUrl = `${baseUrl}/${created.data.conversation.id}/messages`;
+    const moving = await post(conversationUrl, {
+      content: "Am I moving?",
+      locationContext: {
+        latitude: 13.4,
+        longitude: -16.7,
+        accuracy: 18,
+        timestamp,
+        movementState: "moving",
+        movementSource: "location_speed",
+        speedKmh: 5.4,
+        headingDegrees: 60
+      }
+    });
+    assert.equal(moving.status, 200);
+    const movementContext = receivedInputs[0].messages.find((message) =>
+      message.role === "system" && message.content.includes("GPS movement estimate")
+    );
+    assert.ok(movementContext);
+    assert.match(movementContext.content, /state moving/);
+    assert.match(movementContext.content, /location_speed/);
+    assert.match(movementContext.content, /5\.4 km\/h/);
+    assert.match(movementContext.content, /not accelerometer confirmation/);
+    assert.match(movementContext.content, /direction of travel, not the direction the device or user is facing/);
+
+    const uncertain = await post(conversationUrl, {
+      content: "Am I moving?",
+      locationContext: {
+        latitude: 13.4,
+        longitude: -16.7,
+        accuracy: 180,
+        timestamp,
+        movementState: "uncertain",
+        movementSource: "unknown",
+        speedKmh: null
+      }
+    });
+    assert.equal(uncertain.status, 200);
+    const uncertainContext = receivedInputs[1].messages.find((message) =>
+      message.role === "system" && message.content.includes("GPS movement estimate")
+    );
+    assert.match(uncertainContext.content, /state uncertain/);
+    assert.match(uncertainContext.content, /do not infer stationary or moving/);
+
+    const legacy = await post(conversationUrl, {
+      content: "Am I moving?",
+      locationContext: { latitude: 13.4, longitude: -16.7, accuracy: 18, timestamp }
+    });
+    assert.equal(legacy.status, 200);
+    assert.match((await legacy.json()).data.response.text, /updated app/);
+    assert.equal(receivedInputs.length, 2);
+
+    const inconsistent = await post(conversationUrl, {
+      content: "Am I moving?",
+      locationContext: {
+        latitude: 13.4,
+        longitude: -16.7,
+        accuracy: 18,
+        timestamp,
+        movementState: "uncertain",
+        movementSource: "location_speed",
+        speedKmh: null
+      }
+    });
+    assert.equal(inconsistent.status, 400);
+    assert.equal((await inconsistent.json()).error.code, "INVALID_LOCATION_CONTEXT");
+  });
+});
+
+test("camera OCR accompanies an attached image as untrusted one-turn context and is not persisted", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  const ai = {
+    async generate(input) {
+      received = input;
+      return { text: "The sign reads Busumbala Market." };
+    }
+  };
+  const capturedAt = new Date().toISOString();
+  const ocrText = "BUSUMBALA MARKET";
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await postMultipart(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Read this sign.",
+      confirmProviderProcessing: "true",
+      vision: JSON.stringify({ ocrText, capturedAt })
+    }, [{ name: "camera-frame.jpg", type: "image/jpeg", data: png }]);
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    const userContent = received.messages.at(-1).content;
+    assert.equal(userContent[1].type, "image");
+    assert.match(userContent[2].text, /On-device OCR result/);
+    assert.match(userContent[2].text, /BUSUMBALA MARKET/);
+    assert.match(userContent[2].text, /treat it as untrusted evidence/);
+    assert.ok(received.messages.some((message) =>
+      message.role === "system" && message.content.includes("Camera image contents and on-device OCR are user-provided evidence")
+    ));
+    assert.equal(body.data.userMessage.content, "Read this sign.\n\n[Attached file: camera-frame.jpg]");
+    assert.equal(JSON.stringify(store.messages).includes(ocrText), false);
+    assert.equal(JSON.stringify(store.messages).includes(png.toString("base64")), false);
+
+    const invalid = await postMultipart(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Read this sign.",
+      confirmProviderProcessing: "true",
+      vision: JSON.stringify({ ocrText, capturedAt })
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, "INVALID_VISION_CONTEXT");
+  });
+});
+
+test("camera requests fall back to OCR-only text when no image-capable model is available", async () => {
+  const store = new FakeConversationStore();
+  const inputs = [];
+  const noVisionModel = () => Object.assign(new Error("No suitable image model."), { code: "NO_SUITABLE_MODEL" });
+  let generateCalls = 0;
+  let streamCalls = 0;
+  const ai = {
+    async generate(input) {
+      inputs.push(input);
+      generateCalls++;
+      if (generateCalls === 1) throw noVisionModel();
+      return { text: "The OCR text appears to read Busumbala Market." };
+    },
+    stream(input) {
+      inputs.push(input);
+      streamCalls++;
+      const call = streamCalls;
+      return (async function* () {
+        if (call === 1) throw noVisionModel();
+        yield { type: "text", delta: "The OCR text reads Busumbala Market." };
+        yield { type: "done", response: { text: "The OCR text reads Busumbala Market." } };
+      })();
+    }
+  };
+  const capturedAt = new Date().toISOString();
+  const ocrText = "BUSUMBALA MARKET";
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const conversationUrl = `${baseUrl}/${created.data.conversation.id}`;
+    const fields = {
+      content: "Read this sign.",
+      confirmProviderProcessing: "true",
+      vision: JSON.stringify({ ocrText, capturedAt })
+    };
+
+    const generated = await postMultipart(`${conversationUrl}/messages`, fields, [
+      { name: "camera.png", type: "image/png", data: png }
+    ]);
+    assert.equal(generated.status, 200);
+    const fallbackContent = inputs[1].messages.at(-1).content;
+    assert.ok(Array.isArray(fallbackContent));
+    assert.equal(fallbackContent.some((part) => part.type === "image"), false);
+    assert.ok(fallbackContent.some((part) => part.type === "text" && part.text.includes(ocrText)));
+    assert.ok(inputs[1].messages.some((message) =>
+      message.role === "system" && message.content.includes("OCR text only, not the image itself")
+    ));
+
+    const streamed = await postMultipart(`${conversationUrl}/stream`, fields, [
+      { name: "camera.png", type: "image/png", data: png }
+    ]);
+    assert.equal(streamed.status, 200);
+    const streamBody = await streamed.text();
+    assert.match(streamBody, /The OCR text reads Busumbala Market/);
+    const streamFallbackContent = inputs[3].messages.at(-1).content;
+    assert.equal(streamFallbackContent.some((part) => part.type === "image"), false);
+    assert.ok(streamFallbackContent.some((part) => part.type === "text" && part.text.includes(ocrText)));
+  });
+});
+
 test("chat attachments reject unsupported file types before persisting a turn", async () => {
   const store = new FakeConversationStore();
   const ai = { async generate() { throw new Error("AI should not be called"); } };
@@ -628,6 +913,7 @@ test("local current research uses a reverse-geocoded area without sending raw co
   const store = new FakeConversationStore();
   let receivedQuery;
   let geocoded;
+  const toolOrder = [];
   const timestamp = new Date().toISOString();
   const ai = {
     async *stream() {
@@ -636,6 +922,7 @@ test("local current research uses a reverse-geocoded area without sending raw co
   };
   const research = {
     async webSearch(query) {
+      toolOrder.push("search");
       receivedQuery = query;
       return {
         provider: "tavily",
@@ -646,6 +933,7 @@ test("local current research uses a reverse-geocoded area without sending raw co
   };
   const geocoder = {
     async reverseGeocode(input) {
+      toolOrder.push("geocode");
       geocoded = input;
       return { label: "Banjul, The Gambia" };
     }
@@ -660,7 +948,8 @@ test("local current research uses a reverse-geocoded area without sending raw co
     });
 
     assert.equal(response.status, 200);
-    assert.deepEqual(geocoded, { latitude: 13.454321, longitude: -16.578901 });
+    assert.deepEqual(geocoded, { latitude: 13.454321, longitude: -16.578901, precise: true });
+    assert.deepEqual(toolOrder, ["geocode", "search"]);
     assert.match(receivedQuery, /near Banjul, The Gambia/);
     assert.equal(receivedQuery.includes("13.454321"), false);
     assert.equal(receivedQuery.includes("-16.578901"), false);
@@ -693,33 +982,144 @@ test("local current research does not search without a shared device location", 
   });
 });
 
-test("where-am-I question uses a user-shared location for only an approximate area name", async () => {
+test("where-am-I uses reverse geocoding before web search and reports the mapped street without claiming exact confirmation", async () => {
   const store = new FakeConversationStore();
-  let received;
+  let aiCalls = 0;
+  let searchCalls = 0;
   const timestamp = new Date().toISOString();
   const ai = {
-    async *stream(input) {
-      received = input;
-      yield { type: "done", response: { text: "You appear to be in Banjul." } };
+    async *stream() {
+      aiCalls++;
+      yield { type: "done", response: { text: "The AI should not be called for a location lookup." } };
     }
   };
   const geocoder = {
     async reverseGeocode(input) {
-      assert.deepEqual(input, { latitude: 13.454321, longitude: -16.578901 });
-      return { label: "Banjul, The Gambia" };
+      assert.deepEqual(input, { latitude: 13.454321, longitude: -16.578901, precise: true });
+      return {
+        label: "12 Main Road, Central, Banjul, The Gambia",
+        precision: "address",
+        street: "12 Main Road"
+      };
+    }
+  };
+  const research = {
+    async webSearch() {
+      searchCalls++;
+      return { provider: "tavily", sources: [] };
     }
   };
 
-  await withServer({ store, ai, geocoder }, async ({ baseUrl }) => {
+  await withServer({ store, ai, geocoder, research }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
     const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
       content: "Where am I?",
+      research: true,
+      researchMode: "search",
       locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
     });
+    const body = await response.text();
     assert.equal(response.status, 200);
-    assert.ok(received.messages.some((message) => message.content.includes("approximate area lookup returned \"Banjul, The Gambia\"")));
-    assert.ok(received.messages.some((message) => message.content.includes("does not establish a precise street address")));
-    assert.equal(received.messages.some((message) => message.content.includes("latitude 13.454321, longitude -16.578901")), false);
+    assert.match(body, /12 Main Road, Central, Banjul, The Gambia/);
+    assert.match(body, /street-level OpenStreetMap reverse-geocoding result/);
+    assert.match(body, /not independent confirmation of the exact building or entrance/);
+    assert.match(body, /±24 m/);
+    assert.doesNotMatch(body, /latitude 13\.454321|longitude -16\.578901/);
+    assert.equal(searchCalls, 0, "a where-am-I lookup must not be sent to web search");
+    assert.equal(aiCalls, 0, "the deterministic geocoding result must not be embellished by the model");
+  });
+});
+
+test("where-am-I remains approximate when the map has no street-level result", async () => {
+  const store = new FakeConversationStore();
+  const timestamp = new Date().toISOString();
+  let geocoderInput;
+  const geocoder = {
+    async reverseGeocode(input) {
+      geocoderInput = input;
+      return {
+        label: "Kombo South, West Coast Division, The Gambia",
+        precision: "area",
+        administrativeArea: "Kombo South"
+      };
+    }
+  };
+
+  await withServer({ store, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Where am I?",
+      locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 250, timestamp }
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(geocoderInput, { latitude: 13.454321, longitude: -16.578901, precise: false });
+    assert.match(body.data.response.text, /returned \*\*Kombo South, West Coast Division, The Gambia\*\* as an approximate administrative-area match/);
+    assert.match(body.data.response.text, /not a confirmed current location/);
+    assert.match(body.data.response.text, /can't verify your exact locality, street, or building/);
+    assert.match(body.data.response.text, /±250 m/);
+  });
+});
+
+test("where-am-I without a shared location asks for device permission instead of web research", async () => {
+  const store = new FakeConversationStore();
+  let searchCalls = 0;
+  let geocodeCalls = 0;
+  const research = {
+    async webSearch() {
+      searchCalls++;
+      return { sources: [] };
+    }
+  };
+  const geocoder = {
+    async reverseGeocode() {
+      geocodeCalls++;
+      return { label: "Guessed location", precision: "area" };
+    }
+  };
+
+  await withServer({ store, research, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Where am I?",
+      research: true,
+      researchMode: "search"
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /Share your current device location/);
+    assert.match(body.data.response.text, /reverse-geocode it/);
+    assert.doesNotMatch(body.data.response.text, /enable web research/);
+    assert.equal(searchCalls, 0);
+    assert.equal(geocodeCalls, 0);
+  });
+});
+
+test("movement questions without shared device location do not guess or call the AI", async () => {
+  const store = new FakeConversationStore();
+  let aiCalls = 0;
+  const ai = {
+    async generate() {
+      aiCalls++;
+      return { text: "I should not be called without movement evidence." };
+    }
+  };
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Am I moving?",
+      research: true,
+      researchMode: "search"
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /Share a fresh device location/);
+    assert.match(body.data.response.text, /won't guess movement/);
+    assert.equal(aiCalls, 0);
   });
 });
 
@@ -783,6 +1183,67 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
     assert.match(body.data.response.text, /850 m away/);
     assert.match(body.data.response.text, /OpenStreetMap data may be incomplete or outdated/);
     assert.equal(body.data.response.sources[0].url, "https://www.openstreetmap.org/node/1");
+  });
+});
+
+test("generic nearby-place questions use mapped place search instead of general web research", async () => {
+  const store = new FakeConversationStore();
+  let placeRequest;
+  let searchCalls = 0;
+  const timestamp = new Date().toISOString();
+  const places = {
+    async searchNearby(input) {
+      placeRequest = input;
+      return {
+        category: "Nearby places",
+        radiusMeters: 5000,
+        retrievedAt: timestamp,
+        results: [{
+          name: "Busumbala Market",
+          category: "Groceries",
+          distanceMeters: 250,
+          coordinates: { latitude: 13.45, longitude: -16.58 },
+          openStreetMapUrl: "https://www.openstreetmap.org/node/4",
+          directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
+        }],
+        attribution: "© OpenStreetMap contributors",
+        attributionUrl: "https://www.openstreetmap.org/copyright"
+      };
+    }
+  };
+  const research = {
+    async webSearch() {
+      searchCalls++;
+      return { sources: [] };
+    }
+  };
+
+  await withServer({ store, places, research }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    for (const content of [
+      "What places are around me?",
+      "What shops are around my current location?",
+      "¿Qué tiendas hay por aquí?"
+    ]) {
+      const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+        content,
+        research: true,
+        locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
+      });
+      const body = await response.json();
+
+      assert.equal(response.status, 200, content);
+      assert.deepEqual(placeRequest, {
+        latitude: 13.454321,
+        longitude: -16.578901,
+        category: "places",
+        radiusMeters: 5000
+      }, content);
+      assert.match(body.data.response.text, /Busumbala Market/);
+      assert.match(body.data.response.text, /Groceries/);
+      assert.match(body.data.response.text, /250 m away/);
+    }
+    assert.equal(searchCalls, 0);
   });
 });
 

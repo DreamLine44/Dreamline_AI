@@ -10,6 +10,11 @@ import { BaseProvider } from "./BaseProvider.js";
 export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 const API_VERSION = "v1beta";
 
+export function normalizeGeminiBaseUrl(raw) {
+  const base = raw.replace(/\/+$/, "");
+  return base.replace(/\/v1beta\/openai$/i, "").replace(/\/v1beta$/i, "").replace(/\/openai$/i, "");
+}
+
 // Keys Gemini's function-declaration schema (an OpenAPI subset) accepts. Anything else (for
 // example additionalProperties or $schema) is rejected by the API, so it is dropped here.
 const SCHEMA_KEYS = new Set(["type", "format", "description", "nullable", "enum", "properties", "required", "items", "minItems", "maxItems", "minimum", "maximum", "anyOf", "title"]);
@@ -42,7 +47,7 @@ export class GeminiProvider extends BaseProvider {
   constructor({ apiKey, baseUrl = GEMINI_DEFAULT_BASE_URL, ...options } = {}) {
     super({ id: "gemini", displayName: "Google Gemini", ...options });
     this.apiKey = apiKey;
-    this.baseUrl = baseUrl;
+    this.baseUrl = normalizeGeminiBaseUrl(baseUrl);
   }
 
   get configured() {

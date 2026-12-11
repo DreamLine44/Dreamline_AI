@@ -54,10 +54,11 @@ export function deriveRequirements(request, { stream = false, kind = ModelKind.C
 const clamp01 = (n) => Math.max(0, Math.min(1, n));
 
 export class ModelRouter {
-  constructor({ models, providers, health, routing = {} }) {
+  constructor({ models, providers, health, routing = {}, freePolicy }) {
     this.models = models;
     this.providers = providers;
     this.health = health;
+    this.freePolicy = freePolicy;
     this.providerPriority = routing.providerPriority ?? [];
     this.modelPriority = routing.modelPriority ?? [];
     this.outputReserve = routing.outputReserve ?? DEFAULT_OUTPUT_RESERVE;
@@ -109,6 +110,8 @@ export class ModelRouter {
 
       const provider = this.providers.get(m.providerId);
       if (!provider?.configured) { reject(m, "provider_not_configured"); continue; }
+      const eligibility = this.freePolicy?.isEligible(m) ?? { eligible: true };
+      if (!eligibility.eligible) { reject(m, "free_policy_ineligible", { reason: eligibility.reason }); continue; }
       const unsupported = req.features.find((f) => !provider.features[ADAPTER_FEATURE_FOR[f]]);
       if (unsupported) { reject(m, `adapter_does_not_support_${unsupported}`); continue; }
 

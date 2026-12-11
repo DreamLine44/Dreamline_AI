@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NominatimReverseGeocodeService } from "../../src/location/nominatimReverseGeocode.js";
 
-test("reverse geocoding sends rounded coordinates and returns an approximate, attributed label", async () => {
+test("reverse geocoding sends three-decimal coordinates and returns an approximate, attributed label", async () => {
   let requestUrl;
   let requestOptions;
   const service = new NominatimReverseGeocodeService({
@@ -29,9 +29,9 @@ test("reverse geocoding sends rounded coordinates and returns an approximate, at
   const url = new URL(requestUrl);
   assert.equal(url.origin + url.pathname, "https://nominatim.openstreetmap.org/reverse");
   assert.equal(url.searchParams.get("format"), "jsonv2");
-  assert.equal(url.searchParams.get("lat"), "13.45");
-  assert.equal(url.searchParams.get("lon"), "-16.58");
-  assert.equal(url.searchParams.get("zoom"), "10");
+  assert.equal(url.searchParams.get("lat"), "13.454");
+  assert.equal(url.searchParams.get("lon"), "-16.579");
+  assert.equal(url.searchParams.get("zoom"), "14");
   assert.equal(url.searchParams.get("addressdetails"), "1");
   assert.equal(requestOptions.method, "GET");
   assert.match(requestOptions.headers["User-Agent"], /DreamLineAI/);
@@ -46,6 +46,25 @@ test("reverse geocoding sends rounded coordinates and returns an approximate, at
     attributionUrl: "https://www.openstreetmap.org/copyright"
   });
   assert.equal(JSON.stringify(result).includes("Private street"), false);
+});
+
+test("reverse geocoding identifies county results as administrative areas, not localities", async () => {
+  const service = new NominatimReverseGeocodeService({
+    rateLimitState: { lastRequestAt: Number.NEGATIVE_INFINITY },
+    fetchImpl: async () => Response.json({
+      address: {
+        county: "Kombo South",
+        state: "West Coast Division",
+        country: "The Gambia"
+      }
+    })
+  });
+
+  const result = await service.reverseGeocode({ latitude: 13.454321, longitude: -16.578901 });
+
+  assert.equal(result.label, "Kombo South, West Coast Division, The Gambia");
+  assert.equal(result.locality, undefined);
+  assert.equal(result.administrativeArea, "Kombo South");
 });
 
 test("precise reverse geocoding sends unrounded coordinates and returns only provider-supplied address parts", async () => {
@@ -73,6 +92,29 @@ test("precise reverse geocoding sends unrounded coordinates and returns only pro
   assert.equal(url.searchParams.get("zoom"), "18");
   assert.equal(result.label, "12 Main Road, Central, Banjul, The Gambia");
   assert.equal(result.precision, "address");
+});
+
+test("precise reverse geocoding does not claim an address when no street is mapped", async () => {
+  const service = new NominatimReverseGeocodeService({
+    rateLimitState: { lastRequestAt: Number.NEGATIVE_INFINITY },
+    fetchImpl: async () => Response.json({
+      address: {
+        house_number: "12",
+        city: "Banjul",
+        country: "The Gambia"
+      }
+    })
+  });
+
+  const result = await service.reverseGeocode({
+    latitude: 13.454321,
+    longitude: -16.578901,
+    precise: true
+  });
+
+  assert.equal(result.label, "Banjul, The Gambia");
+  assert.equal(result.precision, "area");
+  assert.equal(result.street, undefined);
 });
 
 test("reverse geocoding rejects invalid coordinates before network access", async () => {

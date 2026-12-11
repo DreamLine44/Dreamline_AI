@@ -54,7 +54,7 @@ function fakeEverything({ openrouterStatus = 200 } = {}) {
 function build(server, extraEnv = {}) {
   const file = { ...modelsFile, customProviders: [{ id: "ollama", displayName: "Ollama", baseUrl: `${server.url}/local/v1` }] };
   const config = loadAiConfig(
-    { GROQ_API_KEY: GROQ_KEY, GROQ_BASE_URL: `${server.url}/openai/v1`, OPENROUTER_API_KEY: OR_KEY, OPENROUTER_BASE_URL: `${server.url}/api/v1`, AI_MODELS_CONFIG_PATH: "/virtual/models.json", ...extraEnv },
+    { GROQ_API_KEY: GROQ_KEY, GROQ_BASE_URL: `${server.url}/openai/v1`, OPENROUTER_API_KEY: OR_KEY, OPENROUTER_BASE_URL: `${server.url}/api/v1`, AI_MODELS_CONFIG_PATH: "/virtual/models.json", FREE_ONLY_MODE: "false", ...extraEnv },
     { readFileSync: () => JSON.stringify(file) }
   );
   return createAiRuntime({ config });

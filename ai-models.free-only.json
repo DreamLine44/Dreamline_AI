@@ -2,6 +2,12 @@
   "allowlist": [
     "groq:*",
     "openrouter:*:free",
-    "unorouter:*:free"
-  ]
+    "unorouter:*:free",
+    "gemini:*",
+    "cloudflare:*"
+  ],
+  "freeOnly": {
+    "refreshIntervalMs": 21600000,
+    "discoveryIntervalMs": 21600000
+  }
 }

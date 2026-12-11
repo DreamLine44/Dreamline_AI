@@ -216,3 +216,26 @@ test("discovery: one failing provider does not stop the others, and unconfigured
   const summary = reg.describe();
   assert.equal(summary.find((p) => p.id === "bad").discovery.state, "failed");
 });
+
+test("discovery loop refreshes periodically and can be stopped", async () => {
+  let calls = 0;
+  const provider = {
+    id: "loop",
+    configured: true,
+    describe: () => ({ id: "loop", configured: true }),
+    listModels: async () => {
+      calls += 1;
+      return [desc("m")];
+    }
+  };
+  const reg = new ProviderRegistry({ models: new ModelRegistry(), logger: quietLogger() });
+  reg.register(provider);
+  const loop = reg.startDiscoveryLoop({ intervalMs: 20, immediate: true });
+  await loop.initial;
+  await new Promise((resolve) => setTimeout(resolve, 55));
+  loop.stop();
+  const callsAtStop = calls;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(callsAtStop >= 2);
+  assert.equal(calls, callsAtStop);
+});

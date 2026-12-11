@@ -214,6 +214,17 @@ test("nearby route accepts only supported categories and bounded radii", async (
     });
     assert.equal((await response.json()).data.attribution, "Google Maps");
 
+    const generic = await post(`${baseUrl}/nearby`, {
+      latitude: 14.72,
+      longitude: -17.47,
+      accuracy: 18,
+      timestamp,
+      category: "places",
+      radiusMeters: 2000
+    });
+    assert.equal(generic.status, 200);
+    assert.equal(received.category, "places");
+
     for (const body of [
       { latitude: 0, longitude: 0, category: "unknown" },
       { latitude: 0, longitude: 0, category: "pharmacy", radiusMeters: 25000 },

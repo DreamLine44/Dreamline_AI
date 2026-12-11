@@ -55,7 +55,8 @@ function streamError(error, requestId) {
 
 export function createAiRouter({
   authenticate = requireAuth,
-  resolveService = (req) => req.app.locals.ai?.service
+  resolveService = (req) => req.app.locals.ai?.service,
+  resolveRuntime = (req) => req.app.locals.ai
 } = {}) {
   const router = Router();
   const imageGenerationLimit = createRateLimiter({
@@ -63,6 +64,37 @@ export function createAiRouter({
     limit: 3,
     message: "Image generation is limited to three requests per minute."
   });
+
+  router.get("/providers", authenticate, asyncHandler(async (req, res) => {
+    const runtime = resolveRuntime(req);
+    if (!runtime) throw new AppError("The AI service is not available.", 503, "AI_SERVICE_UNAVAILABLE");
+    const providers = runtime.providers.describe().map((provider) => ({
+      id: provider.id,
+      configured: provider.configured,
+      ...(provider.unconfiguredReason ? { unconfiguredReason: provider.unconfiguredReason } : {}),
+      discovery: provider.discovery
+        ? {
+            state: provider.discovery.state,
+            ...(provider.discovery.errorKind ? { errorKind: provider.discovery.errorKind } : {})
+          }
+        : { state: "never" }
+    }));
+    const allowedModels = runtime.models.list()
+      .filter((model) => model.status === "available")
+      .filter((model) => runtime.freeModels?.isEligible(model).eligible ?? true)
+      .map((model) => model.ref);
+    res.status(200).json({
+      success: true,
+      data: {
+        providers,
+        allowedModels,
+        policy: runtime.config.freeOnlyMode ? "free-only" : "allowlist",
+        discoveryOnStart: runtime.config.discoverOnStart,
+        freePool: runtime.freeModels?.describe() ?? { enabled: false, catalog: { providers: {} } },
+        health: runtime.health?.snapshot() ?? {}
+      }
+    });
+  }));
 
   router.post("/generate", authenticate, asyncHandler(async (req, res) => {
     const scope = clientAbortScope(req, res);

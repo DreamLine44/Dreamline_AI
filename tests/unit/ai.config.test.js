@@ -70,6 +70,18 @@ test("a valid models file loads; custom provider keys come from the environment,
   assert.match(warned.warnings[0], /OLLAMA_API_KEY/);
 });
 
+test("free-only mode and refresh intervals are validated and carried into the config", () => {
+  const c = load({ FREE_ONLY_MODE: "false", AI_MODELS_CONFIG_PATH: "/x/models.json" }, files({
+    ...good,
+    freeOnly: { refreshIntervalMs: 120_000, discoveryIntervalMs: 180_000 }
+  }));
+  assert.equal(c.freeOnlyMode, false);
+  assert.deepEqual(c.freeOnly, { refreshIntervalMs: 120_000, discoveryIntervalMs: 180_000 });
+  assert.equal(describeAiConfig(c).freeOnlyMode, false);
+  assert.throws(() => validateModelsConfig({ ...good, freeOnly: { refreshIntervalMs: 1 } }), /refreshIntervalMs/);
+  assert.throws(() => validateModelsConfig({ ...good, freeOnly: { unknown: 1 } }), /unknown key "unknown"/);
+});
+
 test("models file problems are rejected precisely (typos, unknown capabilities, bad references)", () => {
   const bad = (patch) => () => validateModelsConfig({ ...good, ...patch });
   assert.throws(bad({ modelz: [] }), /unknown key "modelz"/);

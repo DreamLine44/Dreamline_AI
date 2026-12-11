@@ -87,7 +87,7 @@ if (!NODE_ENVS.includes(nodeEnv)) {
 }
 const isProduction = nodeEnv === "production";
 
-for (const key of isProduction ? ["MONGODB_URI", "JWT_ACCESS_SECRET"] : []) {
+for (const key of isProduction ? ["MONGODB_URI", "JWT_ACCESS_SECRET", "CLIENT_ORIGIN", "TRUST_PROXY"] : []) {
   if (!readString(key)) throw new Error(`Missing required environment variable: ${key}`);
 }
 

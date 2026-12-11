@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Capability, Confidence, ModelKind } from "../../src/ai/capabilities.js";
 import { ErrorKind, ProviderError } from "../../src/ai/errors.js";
-import { CloudflareProvider } from "../../src/ai/providers/CloudflareProvider.js";
+import { CloudflareProvider, normalizeCloudflareBaseUrl } from "../../src/ai/providers/CloudflareProvider.js";
 import { GenericOpenAIProvider } from "../../src/ai/providers/GenericOpenAIProvider.js";
 import { GroqProvider } from "../../src/ai/providers/GroqProvider.js";
 import { OpenRouterProvider } from "../../src/ai/providers/OpenRouterProvider.js";
@@ -395,6 +395,13 @@ test("cloudflare: requires both account id and token; image input is refused", a
   assert.equal(err.kind, ErrorKind.UNSUPPORTED);
 });
 
+test("cloudflare: accepts the existing account-scoped OpenAI-compatible base URL", () => {
+  assert.equal(
+    normalizeCloudflareBaseUrl(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/ai/v1`),
+    "https://api.cloudflare.com/client/v4"
+  );
+});
+
 /* ------------------------------ model discovery ---------------------- */
 
 test("groq model list: kinds, long context and inactive models", async () => {
@@ -426,6 +433,7 @@ test("openrouter model list: capabilities are declared from modalities and suppo
   await withServer((_r, _q, res) => sendJson(res, 200, { data: [
     { id: "vendor/vision-model:free", name: "Vision", context_length: 200000, architecture: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] }, supported_parameters: ["tools", "structured_outputs", "response_format", "reasoning", "temperature"], top_provider: { max_completion_tokens: 8192 }, pricing: { prompt: "0.000003", completion: "0.000015" } },
     { id: "vendor/plain", name: "Plain", context_length: 8192, architecture: { input_modalities: ["text"], output_modalities: ["text"] }, supported_parameters: ["temperature"], pricing: { prompt: "-1", completion: "-1" } },
+    { id: "vendor/unknown:free", pricing: { prompt: null, completion: "" } },
     { id: "vendor/image-gen", architecture: { input_modalities: ["text"], output_modalities: ["image"] } }
   ] }), async (server) => {
     const p = new OpenRouterProvider({ apiKey: "sk-or-v1-testkey123456", baseUrl: `${server.url}/api/v1` });
@@ -439,6 +447,7 @@ test("openrouter model list: capabilities are declared from modalities and suppo
     const plain = by["vendor/plain"];
     assert.equal(plain.capabilities[Capability.TOOL_CALLING], undefined);
     assert.equal(plain.pricing, undefined, "negative 'varies' prices are not invented into numbers");
+    assert.equal(by["vendor/unknown:free"].pricing, undefined, "missing prices are not interpreted as zero");
     assert.equal(by["vendor/image-gen"].kind, ModelKind.OTHER);
   });
 });

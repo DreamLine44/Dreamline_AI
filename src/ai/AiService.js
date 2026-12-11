@@ -148,9 +148,6 @@ export class AiService {
       sizes: { inputTokens: promptTokens, minInputTokens: promptTokens },
       kind: ModelKind.IMAGE_GENERATION
     });
-    selection.candidates = selection.candidates.filter((candidate) =>
-      candidate.model.providerId === "unorouter" && candidate.model.id.endsWith(":free")
-    );
     const plan = { normalized: { messages, ...normalized }, task, selection };
     if (!selection.candidates.length) throw this.#noCandidates(selection, undefined, ModelKind.IMAGE_GENERATION);
 

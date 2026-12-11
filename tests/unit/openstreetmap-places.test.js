@@ -108,6 +108,191 @@ test("nearby search fails over to a secondary public Overpass instance", async (
   assert.deepEqual(result.results, []);
 });
 
+test("nearby fuel search falls back to bounded Photon results when Overpass is unavailable", async () => {
+  const requestedUrls = [];
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (url) => {
+      requestedUrls.push(String(url));
+      if (requestedUrls.length === 1) return new Response("capacity exceeded", { status: 502 });
+      if (requestedUrls.length === 2) {
+        return new Response("<html>Overpass database unavailable</html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html" }
+        });
+      }
+      return Response.json({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0.005, 0] },
+            properties: {
+              osm_type: "N",
+              osm_id: 22,
+              name: "Farther Fuel",
+              osm_key: "amenity",
+              osm_value: "fuel"
+            }
+          },
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0.0005, 0] },
+            properties: {
+              osm_type: "W",
+              osm_id: 23,
+              name: "Nearby Fuel",
+              osm_key: "amenity",
+              osm_value: "fuel",
+              street: "Market Road",
+              housenumber: "4"
+            }
+          },
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0.0005, 0] },
+            properties: {
+              osm_type: "N",
+              osm_id: 24,
+              name: "Nearby Pharmacy",
+              osm_key: "amenity",
+              osm_value: "pharmacy"
+            }
+          },
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0.02, 0] },
+            properties: {
+              osm_type: "N",
+              osm_id: 25,
+              name: "Fuel outside requested radius",
+              osm_key: "amenity",
+              osm_value: "fuel"
+            }
+          }
+        ]
+      });
+    }
+  });
+
+  const result = await service.searchNearby({
+    latitude: 0,
+    longitude: 0,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+
+  assert.equal(requestedUrls.length, 3);
+  assert.match(requestedUrls[2], /^https:\/\/photon\.komoot\.io\/api\/\?/);
+  const photonUrl = new URL(requestedUrls[2]);
+  assert.equal(photonUrl.searchParams.get("q"), "fuel");
+  assert.equal(photonUrl.searchParams.get("osm_tag"), "amenity:fuel");
+  assert.deepEqual(result.results.map(({ name }) => name), ["Nearby Fuel", "Farther Fuel"]);
+  assert.equal(result.results[0].category, "Fuel station");
+  assert.equal(result.results[0].openStreetMapUrl, "https://www.openstreetmap.org/way/23");
+  assert.equal(result.results[0].address, "4 Market Road");
+  assert.ok(result.results.every(({ distanceMeters }) => distanceMeters <= 1000));
+});
+
+test("generic nearby-place searches include mapped categories and preserve each result type", async () => {
+  let query;
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (url, options) => {
+      query = new URLSearchParams(options.body).get("data");
+      return Response.json({
+        elements: [
+          {
+            type: "node",
+            id: 31,
+            lat: 0.0005,
+            lon: 0,
+            tags: { amenity: "fuel", name: "Local Fuel" }
+          },
+          {
+            type: "node",
+            id: 32,
+            lat: 0,
+            lon: 0.001,
+            tags: { shop: "supermarket", name: "Local Market" }
+          },
+          {
+            type: "node",
+            id: 33,
+            lat: 0,
+            lon: 0.01,
+            tags: { amenity: "pharmacy", name: "Outside radius", "addr:city": "Test" }
+          }
+        ]
+      });
+    }
+  });
+
+  const result = await service.searchNearby({
+    latitude: 0,
+    longitude: 0,
+    category: "places",
+    radiusMeters: 500
+  });
+
+  assert.match(query, /\[amenity~"\^\(pharmacy\|restaurant\|cafe\|fast_food\|fuel/);
+  assert.match(query, /\[shop~"\^\(supermarket\|convenience\|mall\|department_store\)\$"\]/);
+  assert.deepEqual(result.results.map(({ name, category }) => ({ name, category })), [
+    { name: "Local Fuel", category: "Fuel station" },
+    { name: "Local Market", category: "Groceries" }
+  ]);
+});
+
+test("generic Photon fallback searches mapped tourism lodging tags when Overpass is unavailable", async () => {
+  const photonUrls = [];
+  let activeRequests = 0;
+  let maximumActiveRequests = 0;
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (url) => {
+      const requestUrl = new URL(String(url));
+      if (requestUrl.hostname !== "photon.komoot.io") {
+        return new Response("Overpass unavailable", { status: 503 });
+      }
+      photonUrls.push(requestUrl);
+      activeRequests++;
+      maximumActiveRequests = Math.max(maximumActiveRequests, activeRequests);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      activeRequests--;
+      if (requestUrl.searchParams.get("q") !== "hotel") {
+        return Response.json({ type: "FeatureCollection", features: [] });
+      }
+      return Response.json({
+        type: "FeatureCollection",
+        features: [{
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0.001, 0] },
+          properties: {
+            osm_type: "N",
+            osm_id: 44,
+            name: "Mapped Guest House",
+            osm_key: "tourism",
+            osm_value: "guest_house"
+          }
+        }]
+      });
+    }
+  });
+
+  const result = await service.searchNearby({
+    latitude: 0,
+    longitude: 0,
+    category: "places",
+    radiusMeters: 500
+  });
+
+  const hotelSearch = photonUrls.find((url) => url.searchParams.get("q") === "hotel");
+  assert.ok(hotelSearch);
+  assert.equal(hotelSearch.searchParams.get("osm_tag"), "tourism:hotel");
+  assert.equal(hotelSearch.searchParams.getAll("osm_tag").includes("tourism:guest_house"), true);
+  assert.ok(maximumActiveRequests <= 3, "Photon fallback must bound concurrent public API requests");
+  assert.deepEqual(result.results.map(({ name, category }) => ({ name, category })), [
+    { name: "Mapped Guest House", category: "Hotels and lodging" }
+  ]);
+});
+
 test("nearby search rejects unsupported categories, coordinates and radii before network access", async () => {
   let called = false;
   const service = new OpenStreetMapPlacesService({

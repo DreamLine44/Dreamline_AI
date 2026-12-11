@@ -22,7 +22,13 @@ function loadEnv(vars) {
   return { ok: result.status === 0, out: result.stdout, err: result.stderr };
 }
 
-const prod = { NODE_ENV: "production", MONGODB_URI: "mongodb://127.0.0.1/x", JWT_ACCESS_SECRET: goodSecret };
+const prod = {
+  NODE_ENV: "production",
+  MONGODB_URI: "mongodb://127.0.0.1/x",
+  JWT_ACCESS_SECRET: goodSecret,
+  CLIENT_ORIGIN: "https://app.example.com",
+  TRUST_PROXY: "1"
+};
 
 test("a valid production configuration loads", () => {
   const result = loadEnv(prod);
@@ -84,6 +90,8 @@ test("non-numeric PORT and BCRYPT_ROUNDS are rejected instead of becoming NaN", 
 test("production requires a real JWT secret", () => {
   assert.match(loadEnv({ ...prod, JWT_ACCESS_SECRET: "" }).err, /Missing required environment variable: JWT_ACCESS_SECRET/);
   assert.match(loadEnv({ ...prod, MONGODB_URI: "" }).err, /Missing required environment variable: MONGODB_URI/);
+  assert.match(loadEnv({ ...prod, CLIENT_ORIGIN: "" }).err, /Missing required environment variable: CLIENT_ORIGIN/);
+  assert.match(loadEnv({ ...prod, TRUST_PROXY: "" }).err, /Missing required environment variable: TRUST_PROXY/);
 });
 
 test("placeholder, short and repetitive secrets are rejected in every environment", () => {

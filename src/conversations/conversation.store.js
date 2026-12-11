@@ -84,7 +84,8 @@ export class MongoConversationStore {
       );
     }
     const options = {
-      new: true,
+      returnDocument: "after",
+      updatePipeline: true,
       projection: { title: 1, messageCount: 1, sequenceCounter: 1, createdAt: 1, updatedAt: 1, lastMessageAt: 1 }
     };
     const updated = await Conversation.findOneAndUpdate(
@@ -121,7 +122,7 @@ export class MongoConversationStore {
     const updated = await ConversationMessage.findOneAndUpdate(
       { _id: message, userId: owner, conversationId: id, role: "user" },
       { $set: { content, sources: [] } },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     ).lean();
     if (updated) {
       await Conversation.updateOne({ _id: id, userId: owner }, { $set: { updatedAt: new Date() } });
@@ -163,7 +164,7 @@ export class MongoConversationStore {
     return Conversation.findOneAndUpdate(
       { _id: id, userId: objectId(userId) },
       { $set: { title, updatedAt: new Date() } },
-      { new: true }
+      { returnDocument: "after" }
     ).lean();
   }
 
@@ -178,7 +179,7 @@ export class MongoConversationStore {
     return Conversation.findOneAndUpdate(
       { _id: id, userId: owner },
       { $set: { ...changes, updatedAt: new Date() } },
-      { new: true }
+      { returnDocument: "after" }
     ).lean();
   }
 

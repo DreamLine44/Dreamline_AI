@@ -35,7 +35,7 @@ export class MongoActivityStore {
     return Activity.findOneAndUpdate(
       { _id: id, userId: owner },
       { $set: changes },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     ).lean();
   }
 

@@ -1,8 +1,10 @@
 import "../helpers/setupEnv.js";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Capability as C, Confidence } from "../../src/ai/capabilities.js";
 import { ErrorKind, ProviderError } from "../../src/ai/errors.js";
+import { FreeModelPolicy } from "../../src/ai/free/FreeModelPolicy.js";
 import { HealthMonitor } from "../../src/ai/health/HealthMonitor.js";
 import { makeModelDescriptor } from "../../src/ai/modelDescriptor.js";
 import { ModelRegistry } from "../../src/ai/registry/ModelRegistry.js";
@@ -16,12 +18,12 @@ const desc = (id, over = {}) => makeModelDescriptor({ id, contextWindow: 32_000,
 const fullFeatures = { streaming: true, toolCalling: true, imageInput: true, jsonMode: true, structuredOutput: true };
 const fakeProvider = (id, features = {}, configured = true) => ({ id, configured, features: { ...fullFeatures, ...features } });
 
-function setup({ models = {}, providers = {}, routing, config, clockState = { t: 1_000_000 } } = {}) {
+function setup({ models = {}, providers = {}, routing, config, freePolicy, clockState = { t: 1_000_000 } } = {}) {
   const registry = new ModelRegistry(config);
   for (const [pid, list] of Object.entries(models)) registry.applyDiscovery(pid, list);
   const provs = new Map(Object.keys(models).map((pid) => [pid, providers[pid] ?? fakeProvider(pid)]));
   const health = new HealthMonitor({ now: () => clockState.t, breaker: { failureThreshold: 2, cooldownMs: 1000 } });
-  const router = new ModelRouter({ models: registry, providers: { get: (id) => provs.get(id) }, health, routing });
+  const router = new ModelRouter({ models: registry, providers: { get: (id) => provs.get(id) }, health, routing, freePolicy });
   return { registry, health, router, clock: clockState };
 }
 const req = (extra = {}) => normalizeGenerateRequest({ model: "x", messages: [{ role: "user", content: "hi" }], ...extra });
@@ -78,19 +80,50 @@ test("only 'available' models are candidates; policy-disabled ones are reported"
   assert.equal(r.rejectionSummary.status_unavailable, 1, "configured but not in the provider's listing after a successful discovery");
 });
 
-test("free-only allowlist permits Groq and OpenRouter free IDs, excluding paid tiers and other providers", () => {
+test("bundled model policy enables verified free Gemini and Cloudflare models and excludes paid or unknown IDs", () => {
+  const config = JSON.parse(readFileSync(new URL("../../ai-models.free-only.json", import.meta.url), "utf8"));
+  const freePolicy = new FreeModelPolicy({
+    enabled: true,
+    catalog: {
+      isFree: (providerId, modelId) => (
+        providerId === "gemini" && modelId === "gemini-4-hydrogen"
+      ) || (
+        providerId === "cloudflare" && modelId === "@cf/openai/gpt-oss-120b"
+      )
+    }
+  });
   const { router } = setup({
-    config: { allowlist: ["groq:*", "openrouter:*:free"] },
+    config,
+    freePolicy,
     models: {
-      openrouter: [desc("vendor/model:free"), desc("vendor/model")],
+      openrouter: [
+        desc("vendor/model:free", { pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0 } }),
+        desc("vendor/model", { pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0 } })
+      ],
+      unorouter: [
+        desc("vendor/model:free", { pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0, freeEligible: true } }),
+        desc("vendor/model", { pricing: { inputPerMillionTokens: 0, outputPerMillionTokens: 0, freeEligible: true } })
+      ],
       groq: [desc("llama")],
-      gemini: [desc("paid-or-quota-tier")]
+      gemini: [desc("gemini-4-hydrogen"), desc("gemini-4-carbon")],
+      cloudflare: [
+        desc("@cf/openai/gpt-oss-120b"),
+        desc("@cf/thinkingmachines/inkling-2-small"),
+        desc("@cf/mistral/mistral-7b-instruct-v0.2-lora")
+      ]
     }
   });
 
   const r = select(router);
-  assert.deepEqual(refs(r).sort(), ["groq:llama", "openrouter:vendor/model:free"]);
-  assert.equal(r.rejectionSummary.status_disabled, 2);
+  assert.deepEqual(refs(r).sort(), [
+    "cloudflare:@cf/openai/gpt-oss-120b",
+    "gemini:gemini-4-hydrogen",
+    "groq:llama",
+    "openrouter:vendor/model:free",
+    "unorouter:vendor/model:free"
+  ]);
+  assert.equal(r.rejectionSummary.status_disabled, 2, "paid OpenRouter and UnoRouter IDs remain excluded by the allowlist");
+  assert.equal(r.rejectionSummary.free_policy_ineligible, 3, "paid or unverified Gemini/Cloudflare IDs remain blocked");
 });
 
 test("unconfigured providers and non-chat models are excluded", () => {

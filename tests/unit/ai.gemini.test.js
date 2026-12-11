@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Capability, Confidence, ModelKind } from "../../src/ai/capabilities.js";
 import { ErrorKind } from "../../src/ai/errors.js";
-import { GeminiProvider, toGeminiSchema } from "../../src/ai/providers/GeminiProvider.js";
+import { GeminiProvider, normalizeGeminiBaseUrl, toGeminiSchema } from "../../src/ai/providers/GeminiProvider.js";
 import { collect, rejection, sendJson, startFakeServer, startSse, writeSse } from "../helpers/fakeProviderServer.js";
 
 const KEY = "AIzaSyUnitTestKey1234567890abcdefghi";
@@ -322,4 +322,9 @@ test("an unconfigured Gemini adapter refuses to call out", async () => {
   const p = new GeminiProvider({});
   assert.equal(p.configured, false);
   assert.equal((await rejection(p.generate(hello))).kind, ErrorKind.UNAVAILABLE);
+});
+
+test("Gemini accepts the existing OpenAI-compatible base URL override", () => {
+  assert.equal(normalizeGeminiBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai"), "https://generativelanguage.googleapis.com");
+  assert.equal(normalizeGeminiBaseUrl("https://generativelanguage.googleapis.com/v1beta"), "https://generativelanguage.googleapis.com");
 });

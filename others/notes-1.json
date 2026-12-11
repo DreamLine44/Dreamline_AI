@@ -1,0 +1,45 @@
+# Development-only personal super administrator. Run: npm run dev-super-admin
+#run npm run dev-super-admin from the backend folder. That development-only script creates or repairs the admin account
+DEV_SUPER_ADMIN_EMAIL=dev@admin.com
+DEV_SUPER_ADMIN_PASSWORD=devadmin@123
+DEV_SUPER_ADMIN_NAME=Developer Hassan
+
+
+{
+  "email": "hassan@gmail.com",
+  "password": "Dreamline123"
+}
+
+hassan@gmail.com Dreamline123
+
+
+
+echo "# Dreamline_AI" >> README.md
+git init
+git add .
+git commit -m "first commit"
+git branch -M main
+git remote add origin https://github.com/DreamLine44/Dreamline_AI.git
+git push -u origin main
+
+
+
+git remote add origin https://github.com/DreamLine44/Dreamline_AI.git
+git branch -M main
+git push -u origin main
+
+
+
+git init
+git add .
+git commit -m "first commit"
+git branch -M main
+git remote add origin https://github.com/DreamLine44/Dreamline_AI-Frontend.git
+git push -u origin main
+
+
+
+git status
+git add .
+git commit -m "Update DreamLine AI"
+git push

@@ -58,6 +58,27 @@ test("health endpoint reports the API as alive", async () => {
   }
 });
 
+test("CORS exposes project audit result headers to the configured frontend", async () => {
+  const app = createApp();
+  const server = app.listen(0);
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/health`, {
+      headers: { Origin: "http://localhost:5173" }
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+    assert.equal(
+      response.headers.get("access-control-expose-headers"),
+      "X-Project-Files-Reviewed,X-Project-Files-Changed,X-Project-Findings,X-Project-Files-Skipped"
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("unknown endpoint returns a consistent 404 response", async () => {
   const app = createApp();
   const server = app.listen(0);

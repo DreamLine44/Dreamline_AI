@@ -42,3 +42,19 @@ test("UnoRouter maps discovered model IDs but rejects a tier suffix without a mo
   assert.equal(provider.mapModel({ id: ":free" }), null);
   assert.equal(provider.mapModel({ id: "deepseek-v4-flash:free" })?.id, "deepseek-v4-flash:free");
 });
+
+test("UnoRouter carries verified catalog pricing into model descriptors", () => {
+  const provider = providerFor({});
+  provider.catalog.set("model:free", { model_name: "model:free", is_free: true, input_price: 0, output_price: 0 });
+  const descriptor = provider.mapModel({ id: "model:free" });
+  assert.deepEqual(descriptor.pricing, {
+    currency: "USD",
+    inputPerMillionTokens: 0,
+    outputPerMillionTokens: 0,
+    source: "provider",
+    freeEligible: true
+  });
+
+  provider.catalog.set("unknown:free", { model_name: "unknown:free", is_free: true, input_price: null, output_price: 0 });
+  assert.equal(provider.mapModel({ id: "unknown:free" }).pricing, undefined);
+});

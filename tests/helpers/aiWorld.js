@@ -50,7 +50,7 @@ export async function makeWorld({ use = ["groq", "openrouter"], modelsFile = bas
     return sendJson(res, 404, { error: { message: `unexpected path ${p}` } });
   });
 
-  const environment = { AI_RETRY_BASE_DELAY_MS: "10", AI_RETRY_MAX_DELAY_MS: "20", ...env };
+  const environment = { AI_RETRY_BASE_DELAY_MS: "10", AI_RETRY_MAX_DELAY_MS: "20", FREE_ONLY_MODE: "false", ...env };
   if (use.includes("groq")) Object.assign(environment, { GROQ_API_KEY: KEYS.groq, GROQ_BASE_URL: `${server.url}/groq/openai/v1` });
   if (use.includes("openrouter")) Object.assign(environment, { OPENROUTER_API_KEY: KEYS.openrouter, OPENROUTER_BASE_URL: `${server.url}/or/api/v1` });
   if (use.includes("gemini")) Object.assign(environment, { GEMINI_API_KEY: KEYS.gemini, GEMINI_BASE_URL: `${server.url}/gem` });

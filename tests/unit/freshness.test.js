@@ -4,6 +4,7 @@ import {
   requestedNearbyCategory,
   requiresFreshResearch,
   requiresLocationContext,
+  requiresDeviceMovementContext,
   requiresLocalWeather,
   shouldUseWebSearch
 } from "../../src/research/freshness.js";
@@ -69,10 +70,40 @@ test("location intent is kept separate from ordinary general web freshness", () 
   assert.equal(requestedNearbyCategory("Find the nearest bus station."), "transit");
   assert.equal(requestedNearbyCategory("where is the nearby petrol sataion"), "fuel");
   assert.equal(requestedNearbyCategory("Find the nearest gasoline station."), "fuel");
+  assert.equal(requestedNearbyCategory("What places are nearby?"), "places");
+  assert.equal(requestedNearbyCategory("What is around me?"), "places");
+  assert.equal(requestedNearbyCategory("What's nearby?"), "places");
+  assert.equal(requestedNearbyCategory("Find shops near me."), "places");
+  assert.equal(requestedNearbyCategory("Find pharmacies near my current location."), "pharmacy");
+  assert.equal(requestedNearbyCategory("What shops are around my position?"), "places");
+  assert.equal(requestedNearbyCategory("What restaurants are around here?"), "food");
+  assert.equal(requestedNearbyCategory("Is there a hospital close to where I am?"), "hospitals");
+  assert.equal(requestedNearbyCategory("¿Qué lugares hay cerca de mi ubicación?"), "places");
+  assert.equal(requestedNearbyCategory("¿Qué tiendas hay por aquí?"), "places");
+  assert.equal(requestedNearbyCategory("What is happening around me?"), null);
   assert.equal(requiresLocationContext("where is the nearby petrol sataion"), true);
+  assert.equal(requiresLocationContext("What places are nearby?"), true);
+  assert.equal(requiresLocationContext("Find pharmacies near my current location."), true);
+  assert.equal(requiresLocationContext("What restaurants are around here?"), true);
+  assert.equal(requiresLocationContext("¿Qué lugares hay cerca de mi ubicación?"), true);
+  assert.equal(requiresFreshResearch("What places are nearby?"), true);
   assert.equal(requiresFreshResearch("where is the nearby petrol sataion"), true);
   assert.equal(requiresLocalWeather("Is it raining where I am?"), true);
   assert.equal(requiresLocalWeather("What's the weather?"), true);
+});
+
+test("movement and speed questions require fresh device location evidence", () => {
+  for (const prompt of [
+    "Am I moving?",
+    "Am I stationary?",
+    "How fast am I going?",
+    "Which direction am I facing?"
+  ]) {
+    assert.equal(requiresDeviceMovementContext(prompt), true, prompt);
+    assert.equal(requiresLocationContext(prompt), true, prompt);
+  }
+  assert.equal(requiresDeviceMovementContext("How do cars move?"), false);
+  assert.equal(requiresLocationContext("How do cars move?"), false);
 });
 
 test("Spanish current, local, and nearby prompts are classified without mistaking general explanations for current research", () => {

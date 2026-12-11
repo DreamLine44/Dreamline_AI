@@ -105,13 +105,20 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   successive fixes, and keeps at most 100 timestamped fixes in tab memory with deletion controls.
   Tracking/history are not persisted to browser storage or the server; no motion classification,
   background GPS, Wi-Fi scanning, BLE, Android, or iOS native adapter is implemented.
-  Reverse geocoding defaults to rounded area-level lookup; a separately disclosed opt-in can send
-  unrounded coordinates to Nominatim for the best available address. Both modes use the public
+  Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
+  100 m grid); a separately disclosed opt-in can send unrounded coordinates to Nominatim for the
+  best available address. Both modes use the public
   OpenStreetMap Nominatim service, follow its one-request-per-second application policy, and share
   a five-per-user hourly limit. Location-dependent web research requires the user to share a fresh
-  device location and enable research; it uses only the geocoded area label in the search query.
-  A shared fresh location also enables area-level “where am I?” answers and nearest
-  hospital/pharmacy/restaurant lookup from the existing OpenStreetMap nearby service; mapping
+  device location and enable research; it reverse-geocodes before searching and uses only the
+  resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
+  search and returns a deterministic street-level mapped result only when the device reports
+  accuracy within ±100 m and the map includes a road; otherwise it returns an explicitly
+  approximate area. The result is not independently verified against the physical building.
+  Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
+  location sharing is off; each Nearby page geocode/place action also refreshes before calling its
+  provider. Generic “what places are nearby/around me?” requests and specific categories use the
+  existing OpenStreetMap nearby service; mapping
   results are bounded to 5 km, rate-limited to five chat lookups per user per hour, and may be
   incomplete. Opening status is not verified. Local weather prompts also use the existing
   OpenWeather integration when configured, carry provider observation time separately from
@@ -186,7 +193,9 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   but never runs them); multi-agent orchestration
 - Provider quota/headroom awareness beyond 429 errors; active background health probing; health
   state shared between instances; full JSON-schema validation of structured output
-- Autonomous/background research, browser automation, isolated code execution, OCR, audio/video
+- Autonomous/background research, browser automation, isolated code execution, cloud OCR,
+  audio/video; on-demand image OCR runs on-device in the web client, with an OCR-only chat
+  fallback when no image-capable provider model is available
 - General-purpose persistent task queue, scheduling, integrations, Socket.IO (Deep Research alone
   stores its provider-backed task state and results)
 - API documentation (OpenAPI), deployment documentation, backup/recovery guidance

@@ -127,14 +127,25 @@ Environment variables are in `.env.example`. Optional `AI_MODELS_CONFIG_PATH` JS
 Use real ids from `node scripts/ai-smoke.mjs`. Invalid files stop start-up with a precise message.
 Base-URL overrides must be `https` in production (plain `http` only for localhost).
 
-### Free-only routing
+### Bundled provider routing policy
 
-The included `ai-models.free-only.json` allowlist permits Groq models (subject to its free-tier
-quotas) and OpenRouter/UnoRouter model IDs ending in `:free`. It excludes Gemini, Cloudflare, custom providers,
-and non-free OpenRouter models from `AiService` requests. It does not remove provider discovery, and
-free tiers can change or be rate-limited. Keep provider accounts on no-cost tiers and do not enable
-paid billing to avoid charges. The smoke script also refuses to generate with a model excluded by
-the current allow/block policy.
+The included `ai-models.free-only.json` path is retained for compatibility. Its allowlist permits
+Groq models, OpenRouter/UnoRouter model IDs ending in `:free`, and Gemini/Cloudflare model IDs.
+The centralized `FreeModelPolicy` is the fail-closed eligibility boundary: OpenRouter and UnoRouter
+require verified zero input/output pricing, while Gemini and Cloudflare require a model ID present
+in the cached official pricing catalog. Unknown, paid, or unverified IDs are rejected. Custom
+providers remain excluded. The smoke script refuses generation with a model excluded by the
+current allow/block policy or free eligibility policy.
+
+The official catalog cache refreshes periodically and retains the last successful result after a
+temporary docs-fetch failure. A provider with no successful cache fails closed. Provider model
+discovery also refreshes periodically, so discontinued models disappear from the routing pool.
+Rate-limited models are not permanently removed; the existing health monitor applies cooldowns,
+then makes them eligible again after the cooldown or successful probe.
+
+The allowlist applies to chat model routing, not to web research or page extraction. Search and
+extraction providers such as Tavily, Exa, Brave, Firecrawl, and Jina are configured separately and
+are invoked only by their corresponding features.
 
 UnoRouter models are discovered from the models returned for the configured API key; the allowlist
 does not pin a single model ID. Every discovered model that is allowed and compatible with the
@@ -143,9 +154,11 @@ policy before failover. Failover is bounded by `AI_MAX_ATTEMPTS` (default 100, m
 `AI_TOTAL_TIMEOUT_MS` (default 120 seconds), so a request cannot guarantee trying an arbitrarily
 large catalog or models the key cannot access.
 
-Ollama Cloud is a separate hosted service that can require credits or a subscription; it is not
-included in this free-only configuration. Local Ollama can be added as a custom provider without
-remote inference charges, but requires your own machine and hardware.
+Ollama is not a built-in provider, and setting `OLLAMA_API_KEY` alone does not enable it. It must be
+declared under `customProviders` with a reachable `baseUrl` and an allowlist entry. Ollama Cloud is
+a separate hosted service that can require credits or a subscription. Local Ollama can be added as
+a custom provider without remote inference charges, but requires your own machine and hardware; a
+Railway deployment cannot reach a `localhost` Ollama server on your development device.
 
 ## Adding a provider
 Implement a `BaseProvider` subclass (or configure a `customProviders` entry for any OpenAI-dialect

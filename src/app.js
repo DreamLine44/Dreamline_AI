@@ -24,7 +24,16 @@ export function createApp() {
 
   app.use(requestContext);
   app.use(helmet());
-  app.use(cors({ origin: [...env.clientOrigins], credentials: true }));
+  app.use(cors({
+    origin: [...env.clientOrigins],
+    credentials: true,
+    exposedHeaders: [
+      "X-Project-Files-Reviewed",
+      "X-Project-Files-Changed",
+      "X-Project-Findings",
+      "X-Project-Files-Skipped"
+    ]
+  }));
   app.use(requestLogger);
   app.use(compression());
 

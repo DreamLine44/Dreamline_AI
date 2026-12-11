@@ -115,6 +115,14 @@ to `public/react/`, which Express serves at the site root ahead of the legacy HT
 React build exists, Express continues to serve the legacy interface. `npm run typecheck:frontend`
 runs the frontend TypeScript check.
 
+For production, the backend can be deployed separately on Railway and the frontend on Vercel.
+Use Node.js 20.19 or newer for the backend; the frontend build requires Node.js 24 or newer.
+Railway uses `railway.json`, starts with `npm start`, and checks `/api/v1/health/ready`.
+Set `MONGODB_URI`, a generated `JWT_ACCESS_SECRET`, `CLIENT_ORIGIN` to the exact Vercel origin,
+and `TRUST_PROXY=1` in Railway. Set Vercel's build-time `VITE_API_BASE_URL` to
+`https://<railway-domain>/api/v1`; the frontend has no backend secrets. See the frontend README for
+the Vercel configuration, PWA behavior, and Capacitor build requirements.
+
 The API runs at `http://localhost:5000` by default. After building, open
 `http://localhost:5000` to use the React application. Sign up or sign in once; the frontend keeps
 the access token in the current browser tab and manages conversation IDs and streaming requests.
@@ -176,7 +184,8 @@ the returned changes and run your own tests before using them.
   the signed-in user; requires `OPENWEATHER_API_KEY`
 - `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
-  ±100 m
+  ±100 m; uses OpenStreetMap Overpass with a category- and bounding-box-filtered Photon fallback
+  when Overpass is unavailable. Results are OSM listings and may be incomplete or outdated.
 - `GET /api/v1/location/nearby-provider` - report whether nearby searches use public OpenStreetMap
   or the explicitly enabled Google Places provider; never returns API key material
 - `POST /api/v1/research/tasks` - start authenticated Tavily Deep Research (requires a unique
@@ -213,24 +222,32 @@ one-message toggle.
 Conversation generation may include a one-time `locationContext` with numeric `latitude`,
 `longitude`, device-reported `accuracy`, and an ISO `timestamp`. The server rejects stale readings
 and sends the context to the AI provider for that request only; it is not stored as coordinates in
-conversation history. For local web research, the user must share a fresh location and enable
-research; DreamLine reverse-geocodes to an approximate area and adds only that area label to the
-search query. Device coordinates are not sent to the web-search provider. Web search cannot locate
-the user, and the app does not directly track satellites. The browser requests location only after
-the user initiates a supported action and grants permission; device location services may use GPS,
-Wi-Fi, or other signals, with varying accuracy. The optional Google Maps directions link sends
+conversation history. A “where am I?” chat request uses the reverse-geocoder first and returns its
+best mapped street-level result only when the shared fix reports accuracy within ±100 m; otherwise
+it returns an explicitly approximate area. That lookup is deterministic and does not go through web
+search or the AI model. For other local web research, the user must share a fresh location and enable
+research; DreamLine reverse-geocodes before searching and uses the resulting place label as context.
+Device coordinates are not sent to the web-search provider. The backend never reads device sensors
+or satellite signals. Location acquisition happens in the frontend: browsers use the Geolocation API,
+and the Capacitor app uses the platform location plugin after OS permission. Android's plugin
+includes Google Play Services location support; the operating system may combine satellite/GNSS,
+Wi-Fi, cellular, and other permitted signals. DreamLine does not directly control satellites, scan
+Wi-Fi access points, or expose router/device identifiers. Reported accuracy varies and does not
+guarantee a precise street address. The optional Google Maps directions link sends
 selected-place coordinates to Google only if clicked. When Google Places is explicitly enabled,
 nearby searches also send the shared device coordinates to Google. Browser location tracking uses `watchPosition` only after
 the user starts it on the Nearby page; it pauses when the tab is hidden and does not run in the
-background. The recent history is bounded, held in tab memory only, and can be deleted. No
-accelerometer, gyroscope, Wi-Fi scanning, BLE, Android, or iOS native APIs are accessed.
+background. Native location tracking is also subject to OS permission, background limits, and battery
+policy. The recent history is bounded, held in tab memory only, and can be deleted. No raw Wi-Fi
+scan, BLE discovery, or network traffic access is implemented.
 An optional **Weather now** action makes a separate request only after the user clicks it.
 The server rounds coordinates to two decimal places before sending them to OpenWeather and does
 not save the coordinates or weather result. Add `OPENWEATHER_API_KEY` to the server environment;
 the key stays server-side. Check [OpenWeather API documentation](https://openweathermap.org/api/current)
 and [pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
 Reverse geocoding is a separate, authenticated endpoint. Its default area lookup rounds coordinates
-to two decimals before requesting the public OpenStreetMap Nominatim service. A distinct precise
+to three decimals (about a 100 m grid) before requesting the public OpenStreetMap Nominatim service.
+A distinct precise
 lookup option sends unrounded coordinates, may return street-level data when present, and is
 disclosed before use; it cannot guarantee an exact address. Both modes require a user action, share
 a five-request-per-account-per-hour limit, and enforce a one-request-per-second application limit
@@ -252,8 +269,9 @@ that provider rounded to five decimal places, and nearby results are discarded a
 The query retrieves available matches within the chosen radius, sorts by straight-line distance,
 and returns up to twenty nearest named listings (or fewer when the provider has fewer results).
 Searches are limited to five per account per hour.
-Transient Overpass failures try a secondary public instance, but both services are best-effort and
-coverage may be incomplete.
+Transient Overpass failures try a secondary public instance and then Photon, with results checked
+against the requested category and radius. These public services are best-effort and coverage may
+be incomplete.
 
 Google Places (New) is an optional alternative for business listings. It remains disabled unless
 both `GOOGLE_PLACES_ENABLED=true` and `GOOGLE_PLACES_API_KEY` are set in the backend environment.
@@ -293,10 +311,11 @@ English or Spanish language pack and select on-device recognition. Local mode fa
 not fall back to remote recognition. Dictation is reviewed by default; automatic sending is an
 explicit preference.
 
-Optional local continuous conversation requires on-device recognition and automatic sending, and
-continues through the existing authenticated conversation, context, research, and location paths.
-A fixed voice-action registry handles supported app actions; location tracking requires explicit
-confirmation. Browser `SpeechSynthesis` supports available system voices, English/Spanish language,
+Optional local continuous voice conversation requires on-device recognition, automatic sending, and
+spoken replies; users start and stop the session explicitly. It continues through the existing
+authenticated conversation, context, research, and location paths, but is turn-based rather than a
+full-duplex streaming audio session. A fixed voice-action registry handles supported app actions;
+location tracking requires explicit confirmation. Browser `SpeechSynthesis` supports available system voices, English/Spanish language,
 speed, pitch, volume, and optional auto-play. Optional barge-in uses a local Web Audio volume
 threshold monitor only while speech playback is active; it is best-effort, not a trained VAD model.
 Microphone capture is not sent to DreamLine by this monitor, although the selected recognition mode
@@ -306,12 +325,15 @@ are required.
 “Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, raw-audio upload, and
 native iOS/Android speech frameworks are not implemented or device-tested. Do not treat this web app
 as a background or always-listening assistant.
-With a fresh location explicitly shared in the message, asking “Where am I?” triggers an
-area-level Nominatim lookup, nearest/nearby hospital, pharmacy, restaurant/cafe, grocery, fuel,
-clinic, hotel, bank, ATM, park, bus-station or post-office requests use the existing OpenStreetMap nearby service (five requests per user per hour, within 5 km), and local weather
-questions use OpenWeather when `OPENWEATHER_API_KEY` is configured (ten requests per user per
-hour). Results are sent to the AI for a concise answer and include retrieval/observation
-provenance; map results may be incomplete and a hospital's current operating status is not
+Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
+the persistent “Always share location” option is off. Asking “Where am I?” triggers an area-level
+Nominatim lookup; “what places are around me?” and requests for nearby categories use the
+OpenStreetMap nearby service (five requests per user per hour, within 5 km). Categories include
+hospitals, pharmacies, food, groceries, fuel, healthcare, hotels, banks, ATMs, parks, transit, and
+post offices. These location answers are based directly on geocoder/map results and do not call web
+search or the language model to guess place names. Local weather questions use OpenWeather when
+`OPENWEATHER_API_KEY` is configured (ten requests per user per hour). Map results may be
+incomplete; straight-line distance is not road distance, and a place's operating status is not
 verified. Place lookups do not need or consume web-search provider credentials. Location-less
 requests ask for browser location sharing instead of using IP location.
 
@@ -425,13 +447,14 @@ Without `MONGODB_TEST_URI` those tests are reported as skipped, not passed.
 Add the keys you have to `.env` (see `.env.example`); providers without credentials stay disabled.
 Nothing is ever sent to a provider until you call it, and keys never leave the backend.
 
-The default model policy is free-tier-only: `AI_MODELS_CONFIG_PATH=./ai-models.free-only.json`
-allows Groq models (subject to Groq's free-tier limits) and OpenRouter/UnoRouter model IDs ending
-in `:free`.
-Other discovered providers/models are excluded from application routing. Free tiers have changing
-availability and rate limits, so this setup cannot promise uninterrupted service. Keep provider
-accounts on their no-cost tiers and do not enable paid billing if you want to avoid charges; this
-application cannot control provider-side billing policies.
+The bundled `AI_MODELS_CONFIG_PATH=./ai-models.free-only.json` policy allows Groq models,
+OpenRouter/UnoRouter model IDs ending in `:free`, and Gemini/Cloudflare models verified by the
+providers' official pricing catalogs. `FREE_ONLY_MODE=true` is the default and centralizes
+eligibility enforcement before every request. The catalog is cached and refreshed periodically;
+failed refreshes retain the last verified cache, while a provider with no verified cache fails
+closed. Free tiers have changing availability and rate limits, so this setup cannot promise
+uninterrupted service; automatic fallback moves to another eligible model/provider when a request
+fails.
 
 ```bash
 node scripts/ai-smoke.mjs                          # list each provider's models (one cheap call each)
@@ -443,8 +466,9 @@ node scripts/ai-smoke.mjs --run --model unorouter:<model-id:free>   # model ID m
 At start-up the server asks each configured provider which models it offers (in the background;
 it never delays or fails start-up). Model names are never hard-coded: they come from discovery,
 optionally refined by a models file (`AI_MODELS_CONFIG_PATH`, see `AI_PROVIDERS.md`).
-With the included free-only allowlist, the smoke script refuses generation against paid or
-non-allowlisted models.
+With the included allowlist, the smoke script refuses generation against non-allowlisted models,
+non-free OpenRouter/UnoRouter IDs, and Gemini/Cloudflare IDs that the official pricing catalogs
+have not verified.
 
 ## Running behind a proxy / load balancer
 
