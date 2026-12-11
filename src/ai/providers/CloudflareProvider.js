@@ -54,6 +54,24 @@ export class CloudflareProvider extends OpenAICompatibleProvider {
     if (this.gatewayId) headers["cf-aig-gateway-id"] = this.gatewayId;
     return headers;
   }
+  buildBody(request, options) {
+    const messages = [];
+    const systemParts = [];
+    for (const message of request.messages) {
+      if (message.role === "system") {
+        const content = typeof message.content === "string"
+          ? message.content
+          : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+        if (content.trim()) systemParts.push(content.trim());
+      } else {
+        messages.push(message);
+      }
+    }
+    if (systemParts.length) {
+      messages.unshift({ role: "system", content: systemParts.join("\n\n") });
+    }
+    return super.buildBody({ ...request, messages }, options);
+  }
   extractErrorMessage(parsed) {
     const first = parsed?.errors?.[0];
     if (first) return { message: first.message, code: first.code };

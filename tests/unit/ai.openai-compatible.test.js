@@ -386,6 +386,30 @@ test("cloudflare: account-scoped URL, bearer token, optional gateway header, nat
   });
 });
 
+test("cloudflare: merges multiple system messages into the single instruction accepted by the API", () => {
+  const p = cfFor({ url: "http://127.0.0.1:9" });
+  const body = p.buildBody({
+    model: "@cf/meta/some-model",
+    messages: [
+      { role: "system", content: "Application identity" },
+      { role: "user", content: "Earlier question" },
+      { role: "assistant", content: "Earlier answer" },
+      { role: "system", content: "Conversation policy" },
+      { role: "system", content: "Response language" },
+      { role: "user", content: "Current question" }
+    ]
+  }, { stream: false });
+  assert.deepEqual(body.messages.filter((message) => message.role === "system"), [{
+    role: "system",
+    content: "Application identity\n\nConversation policy\n\nResponse language"
+  }]);
+  assert.deepEqual(body.messages.filter((message) => message.role !== "system").map((message) => message.content), [
+    "Earlier question",
+    "Earlier answer",
+    "Current question"
+  ]);
+});
+
 test("cloudflare: requires both account id and token; image input is refused", async () => {
   assert.equal(new CloudflareProvider({ accountId: ACCOUNT }).configured, false);
   assert.match(new CloudflareProvider({ accountId: ACCOUNT }).unconfiguredReason, /TOKEN/);
