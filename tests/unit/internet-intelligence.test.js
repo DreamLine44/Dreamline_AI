@@ -414,3 +414,39 @@ test("website extraction falls back to a configured provider when the default is
   assert.equal(calledProvider, "jina");
   assert.equal(result.provider, "jina");
 });
+
+test("website extraction fails over from a failed default provider to another configured provider", async () => {
+  const calls = [];
+  const internet = new InternetIntelligenceService({
+    logger: { warn() {} },
+    webSearchProviders: [{ id: "tavily", async search(query) { return { query, sources: [] }; } }],
+    websiteExtractionProviders: [
+      {
+        id: "firecrawl",
+        configured: true,
+        async extractWebsite() {
+          calls.push("firecrawl");
+          throw new AppError("Provider unavailable.", 502, "WEBSITE_EXTRACTION_FAILED");
+        }
+      },
+      {
+        id: "jina",
+        configured: true,
+        async extractWebsite(url) {
+          calls.push("jina");
+          return {
+            provider: "jina",
+            source: { url, title: null },
+            content: "Extracted page.",
+            extractedAt: "2025-01-01T00:00:00.000Z"
+          };
+        }
+      }
+    ],
+    defaultWebsiteExtractionProvider: "firecrawl"
+  });
+
+  const result = await internet.extractWebsite("https://example.com/article");
+  assert.equal(result.provider, "jina");
+  assert.deepEqual(calls, ["firecrawl", "jina"]);
+});

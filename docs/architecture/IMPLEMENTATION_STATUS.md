@@ -57,22 +57,22 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - **Account activity tracking**: owner-scoped MongoDB records for plans/projects, user-controlled
   create/edit/status/delete flows, and up to 20 active items included as context per conversation.
 - **Opt-in web research**: users can authorize one turn or enable the per-account browser
-  preference. Intent/freshness rules skip ordinary stable questions. The production server
-  currently registers keyless DuckDuckGo only; its adapter uses a fallback search interface.
-  Search sends the current message and up to two recent user messages and is limited to 20
-  provider requests per account per hour. Research is off by default; current/explicit search
-  requests receive a notice instead of an unsupported freshness claim. Validated HTTPS citations
-  and retrieval metadata are attached to researched responses.
-- **Research integrations not active in production**: Tavily, Exa, Brave, Firecrawl, and Tavily
-  Deep Research adapters are not instantiated by `src/server.js`. Their environment variables do
-  not activate them. The authenticated task routes therefore report deep research unavailable.
-  Earlier live provider checks in this document refer to prior configurations and do not mean those
-  services are currently connected.
-- **Website extraction**: authenticated `POST /api/v1/research/extract` uses Jina Reader for one
-  user-selected public HTTPS page. Text is capped, marked untrusted, and not passed to chat unless
-  the user separately enables research. DNS checks reject private and reserved destinations. The
-  endpoint is limited to five requests per account per hour. Firecrawl is not registered, and a
-  `JINA_API_KEY` variable is currently not passed to the Jina adapter.
+  preference. Intent/freshness rules skip ordinary stable questions. Configured Tavily, Exa, and
+  Brave adapters rotate with keyless DuckDuckGo as the no-key fallback. Quota, auth, and transient
+  failures are cooled down and automatic requests fail over to other configured providers. Search
+  sends the current message and up to two recent user messages and is limited to 20 provider
+  requests per account per hour. Research is off by default; current/explicit search requests
+  receive a notice instead of an unsupported freshness claim. Validated HTTPS citations and
+  retrieval metadata are attached to researched responses.
+- **Website extraction**: authenticated `POST /api/v1/research/extract` uses Firecrawl for ordinary
+  pages and Jina Reader for PDFs or as a failover. Text is capped, marked untrusted, and not passed
+  to chat unless the user separately enables research. DNS checks reject private and reserved
+  destinations. The endpoint is limited to five requests per account per hour. Jina works without a
+  key; `FIRECRAWL_API_KEY` and `JINA_API_KEY` enable their authenticated adapters.
+- **Asynchronous Deep Research**: the authenticated task API uses Tavily when
+  `TAVILY_API_KEY` is configured. It remains separate from one-shot search and requires a task
+  request; `pro` requires explicit `confirmHighCost: true`. Provider quotas/billing are account-
+  dependent and are not controlled by the free-only AI model allowlist.
 - **Location (Phase 5)**: browser geolocation remains permission-gated. Chat shares only a fresh,
   timestamped, one-time reading. Nearby supports one-shot readings plus explicit foreground
   `watchPosition` tracking, pauses when the tab is hidden, estimates movement only from reliable
@@ -126,9 +126,9 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - Live provider discovery passed for Groq, Gemini, and OpenRouter.
 - A tiny Groq generation and stream both passed. OpenRouter generation was rate-limited with HTTP
   429, so it remains provider-dependent.
-- Historical live Tavily and Firecrawl checks were recorded for earlier configurations. Those
-  adapters are not registered in the current production server and the historical checks do not
-  validate current runtime availability.
+- Historical live Tavily and Firecrawl checks were recorded for earlier configurations. The
+  current server wiring now activates the adapters when keys are configured; this update was
+  verified with mocked tests only and made no live provider calls.
 - Mutation check (Batch 3): 21 deliberate defects across executor, health, router, verification,
   limits, context fitting, error mapping and accounting. 18 were caught at once. The 3 survivors
   were examined: one was dead code (removed), one exposed a real weakness (context trimming only
@@ -175,9 +175,9 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - **Live provider verification**: selected smoke checks were run previously with configured keys.
   Groq generation/stream passed; OpenRouter was HTTP 429-limited. Jina Reader has not been live-
   verified; current changes were validated with mocked provider responses only.
-- **Current live web research verification**: no live request was made for this update. The runtime
-  uses keyless DuckDuckGo and Jina Reader; their live behavior remains provider/network-dependent.
-  Deep Research is unavailable until an explicitly selected provider is wired and configured.
+- **Current live web research verification**: no live request was made for this update. Tavily,
+  Exa, Brave, Firecrawl, and Tavily Deep Research require valid server keys and remain dependent on
+  provider availability and account quotas.
 
 ## Needs additional testing
 - Node 20 (engines floor) has not been exercised; development and tests ran on Node 22
