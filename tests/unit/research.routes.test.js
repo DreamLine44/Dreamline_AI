@@ -243,15 +243,14 @@ test("polling a pending task reports provider unavailability explicitly", async 
   });
 });
 
-test("starting deep research does not suggest an inactive API key will enable the feature", async () => {
+test("starting deep research without a configured provider explains the required server key", async () => {
   const store = new FakeResearchTaskStore();
   await withServer({ store, service: undefined }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/tasks`, { input: "compare options" });
     assert.equal(response.status, 503);
     const body = await response.json();
     assert.equal(body.error.code, "DEEP_RESEARCH_UNAVAILABLE");
-    assert.match(body.error.message, /not enabled for this deployment/);
-    assert.doesNotMatch(body.error.message, /TAVILY_API_KEY/);
+    assert.match(body.error.message, /Configure TAVILY_API_KEY on the server/);
   });
 });
 
