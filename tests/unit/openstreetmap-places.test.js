@@ -91,7 +91,15 @@ test("nearby search fails over to a secondary public Overpass instance", async (
     fetchImpl: async (url) => {
       requestedUrls.push(url);
       if (requestedUrls.length === 1) return new Response("unavailable", { status: 503 });
-      return Response.json({ elements: [] });
+      return Response.json({
+        elements: [{
+          type: "node",
+          id: 21,
+          lat: 14.72473,
+          lon: -17.46769,
+          tags: { amenity: "pharmacy", name: "Secondary Pharmacy" }
+        }]
+      });
     }
   });
 
@@ -105,7 +113,43 @@ test("nearby search fails over to a secondary public Overpass instance", async (
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter"
   ]);
-  assert.deepEqual(result.results, []);
+  assert.deepEqual(result.results.map((place) => place.name), ["Secondary Pharmacy"]);
+});
+
+test("nearby search tries Photon when Overpass succeeds but has no named matches", async () => {
+  const requestedUrls = [];
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (url) => {
+      requestedUrls.push(String(url));
+      if (requestedUrls.length <= 2) return Response.json({ elements: [] });
+      return Response.json({
+        type: "FeatureCollection",
+        features: [{
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [-17.46769, 14.72473] },
+          properties: {
+            osm_type: "N",
+            osm_id: 25,
+            name: "Photon Pharmacy",
+            osm_key: "amenity",
+            osm_value: "pharmacy"
+          }
+        }]
+      });
+    }
+  });
+
+  const result = await service.searchNearby({
+    latitude: 14.72473,
+    longitude: -17.46769,
+    category: "pharmacy",
+    radiusMeters: 1000
+  });
+
+  assert.equal(requestedUrls[0], "https://overpass-api.de/api/interpreter");
+  assert.equal(requestedUrls[1], "https://overpass.kumi.systems/api/interpreter");
+  assert.ok(requestedUrls[2].startsWith("https://photon.komoot.io/api/"));
+  assert.deepEqual(result.results.map((place) => place.name), ["Photon Pharmacy"]);
 });
 
 test("nearby fuel search falls back to bounded Photon results when Overpass is unavailable", async () => {
@@ -355,7 +399,19 @@ test("expanded nearby categories use bounded fixed filters", async () => {
   const service = new OpenStreetMapPlacesService({
     fetchImpl: async (url, options) => {
       query = new URLSearchParams(options.body).get("data");
-      return Response.json({ elements: [] });
+      const coordinates = query.match(/around:\d+,(-?[\d.]+),(-?[\d.]+)/);
+      return Response.json({
+        elements: [{
+          type: "node",
+          id: 26,
+          lat: Number(coordinates[1]),
+          lon: Number(coordinates[2]),
+          tags: {
+            amenity: query.includes("hospital") ? "hospital" : "bus_station",
+            name: "Mapped category result"
+          }
+        }]
+      });
     }
   });
 

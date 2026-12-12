@@ -276,3 +276,17 @@ test("nearby provider status exposes no key material", async () => {
     assert.deepEqual((await response.json()).data, { provider: "google_places" });
   });
 });
+
+test("location provider diagnostics expose active and fallback providers without credentials", async () => {
+  await withServer({
+    weather: { provider: "openweather", fallbackProvider: "open-meteo" },
+    places: { provider: "google_places", fallbackProvider: "openstreetmap", apiKey: "never-return-this-key" }
+  }, async ({ baseUrl }) => {
+    const response = await fetch(`${baseUrl}/providers`);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, {
+      weather: { provider: "openweather", fallbackProvider: "open-meteo" },
+      nearby: { provider: "google_places", fallbackProvider: "openstreetmap" }
+    });
+  });
+});

@@ -50,6 +50,24 @@ export function createLocationRouter({
     });
   });
 
+  router.get("/providers", authenticate, (req, res) => {
+    const weather = resolveWeather(req);
+    const places = resolvePlaces(req);
+    res.status(200).json({
+      success: true,
+      data: {
+        weather: {
+          provider: weather?.provider ?? null,
+          fallbackProvider: weather?.fallbackProvider ?? null
+        },
+        nearby: {
+          provider: places?.provider ?? "openstreetmap",
+          fallbackProvider: places?.fallbackProvider ?? null
+        }
+      }
+    });
+  });
+
   router.post("/forecast", authenticate, forecastLimit, asyncHandler(async (req, res) => {
     const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
     if (

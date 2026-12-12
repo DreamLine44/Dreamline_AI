@@ -38,6 +38,15 @@ function validateCurrent(current) {
   return current;
 }
 
+function parseProviderTime(value, utcOffsetSeconds) {
+  if (typeof value !== "string") return NaN;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return NaN;
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(value)) return parsed;
+  if (!Number.isInteger(utcOffsetSeconds)) return NaN;
+  return parsed - utcOffsetSeconds * 1000;
+}
+
 export class OpenMeteoService {
   id = "open-meteo";
   displayName = "Open-Meteo";
@@ -93,10 +102,14 @@ export class OpenMeteoService {
   async currentWeather({ latitude, longitude, signal }) {
     const result = await this.#fetch(latitude, longitude, signal);
     const current = validateCurrent(result?.current);
+    const observedAt = parseProviderTime(current.time, result.utc_offset_seconds);
+    if (!Number.isFinite(observedAt)) {
+      throw new AppError("Open-Meteo returned an invalid local time or timezone offset.", 502, "WEATHER_INVALID_RESPONSE");
+    }
     return {
       location: "Near the shared device location",
       countryCode: null,
-      observedAt: new Date(current.time).toISOString(),
+      observedAt: new Date(observedAt).toISOString(),
       condition: weatherLabel(current.weather_code),
       temperatureC: current.temperature_2m,
       feelsLikeC: current.apparent_temperature,
@@ -112,12 +125,16 @@ export class OpenMeteoService {
     const times = result?.hourly?.time;
     const temperatures = result?.hourly?.temperature_2m;
     const codes = result?.hourly?.weather_code;
-    if (!Array.isArray(times) || !Array.isArray(temperatures) || !Array.isArray(codes)) {
+    const utcOffsetSeconds = result?.utc_offset_seconds;
+    if (!Array.isArray(times) || !Array.isArray(temperatures) || !Array.isArray(codes)
+      || (!Number.isInteger(utcOffsetSeconds) && times.some((time) => (
+        typeof time === "string" && !(/[zZ]$|[+-]\d{2}:\d{2}$/.test(time))
+      )))) {
       throw new AppError("Open-Meteo returned incomplete forecast data.", 502, "WEATHER_INVALID_RESPONSE");
     }
     const now = Date.now();
     const periods = times.flatMap((time, index) => {
-      const timestamp = Date.parse(time);
+      const timestamp = parseProviderTime(time, utcOffsetSeconds);
       if (!Number.isFinite(timestamp) || timestamp < now || !Number.isFinite(temperatures[index])) return [];
       return [{
         at: new Date(timestamp).toISOString(),

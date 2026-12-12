@@ -780,7 +780,8 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
         ? `No encontré lugares mapeados de ${category} dentro de ${radius} de tu ubicación compartida. Los resultados de ${providerName} pueden estar incompletos; esto no confirma que no existan.`
         : `I found no mapped ${category} listings within ${radius} of your shared location. ${providerName} results may be incomplete; this does not confirm that none exist.`,
       sources,
-      transient: provider === "google_places"
+      transient: provider === "google_places",
+      provider
     };
   }
 
@@ -800,7 +801,8 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
   return {
     text: `${spanish ? "Lugares mapeados" : "Mapped"} ${category} ${spanish ? `dentro de ${radius} (consulta ${retrievedAt} UTC)` : `within ${radius} (lookup ${retrievedAt} UTC)`}:\n\n${entries.join("\n\n")}\n\n${disclaimer}\n\n[${attribution}](${attributionUrl})`,
     sources,
-    transient: provider === "google_places"
+    transient: provider === "google_places",
+    provider
   };
 }
 
@@ -846,8 +848,8 @@ function locationResponse(locationDetails, location, responseLanguage) {
   };
 }
 
-function persistedNearbyResponse(nearbyPlaces, response) {
-  if (nearbyPlaces.provider !== "google_places") {
+function persistedNearbyResponse(response) {
+  if (response.provider !== "google_places") {
     return { text: response.text, sources: response.sources };
   }
   return {
@@ -859,7 +861,7 @@ function persistedNearbyResponse(nearbyPlaces, response) {
 async function resolveLocalWeather(resolver, req, location) {
   const service = resolver(req);
   if (!service?.configured || typeof service.currentWeather !== "function") {
-    throw new AppError("Local weather is not configured. Add OPENWEATHER_API_KEY to the server environment.", 503, "WEATHER_UNAVAILABLE");
+    throw new AppError("Local weather is currently unavailable.", 503, "WEATHER_UNAVAILABLE");
   }
   return service.currentWeather({
     latitude: location.latitude,
@@ -1414,7 +1416,7 @@ export function createConversationRouter({
         : undefined;
       if (nearbyPlaces) {
         const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
-        const persistedResponse = persistedNearbyResponse(nearbyPlaces, response);
+        const persistedResponse = persistedNearbyResponse(response);
         const savedAssistant = await saveAssistant(store, req, req.params.id, persistedResponse.text, persistedResponse.sources);
         if (!res.destroyed) {
           res.status(200).json({
@@ -1568,7 +1570,7 @@ export function createConversationRouter({
         : undefined;
       if (nearbyPlaces) {
         const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
-        const persistedResponse = persistedNearbyResponse(nearbyPlaces, response);
+        const persistedResponse = persistedNearbyResponse(response);
         const savedAssistant = await saveAssistant(store, req, req.params.id, persistedResponse.text, persistedResponse.sources);
         if (!res.destroyed && !res.writableEnded) {
           startEventStream(res);

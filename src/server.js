@@ -8,9 +8,8 @@ import { createAiRuntime } from "./ai/index.js";
 import { MongoUsageStore } from "./ai/usage/stores.js";
 import { createInternetIntelligence } from "./research/createInternetIntelligence.js";
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
-import { OpenMeteoService } from "./location/openMeteo.js";
 import { NominatimReverseGeocodeService } from "./location/nominatimReverseGeocode.js";
-import { OpenStreetMapPlacesService } from "./location/openStreetMapPlaces.js";
+import { createLocationServices } from "./location/createLocationServices.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -50,10 +49,20 @@ async function start() {
   const usageStore = new MongoUsageStore();
   const ai = createAiRuntime({ config: loadAiConfig(process.env, { isProduction: env.isProduction }), logger, usageStore });
   app.locals.ai = ai;
-  app.locals.openWeather = new OpenMeteoService();
+  const locationServices = createLocationServices({ config: env, logger });
+  if (env.openWeatherEnabled) {
+    logger.warn("OpenWeather is explicitly enabled as the preferred weather provider; check account quotas and billing. Open-Meteo is configured as fallback.");
+  }
+  if (env.googlePlacesEnabled) {
+    logger.warn("Google Places nearby search is enabled and may incur Google Maps Platform charges.");
+  }
+  if (env.isProduction && env.trustProxy === false) {
+    logger.warn("TRUST_PROXY=0 disables forwarded client IPs; verify the trusted proxy hop count for this deployment to keep IP-based rate limits accurate.");
+  }
+  app.locals.openWeather = locationServices.weather;
   app.locals.reverseGeocoder = new NominatimReverseGeocodeService();
-  app.locals.openStreetMapPlaces = new OpenStreetMapPlacesService();
-  app.locals.nearbyPlaces = app.locals.openStreetMapPlaces;
+  app.locals.openStreetMapPlaces = locationServices.openStreetMap;
+  app.locals.nearbyPlaces = locationServices.nearby;
   app.locals.internetIntelligence = createInternetIntelligence({
     config: env,
     logger

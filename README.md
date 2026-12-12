@@ -187,16 +187,20 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
   `"precise": true` after separate user consent to send unrounded coordinates for the best
   provider-supplied address; no provider key required
-- `POST /api/v1/location/forecast` - return up to eight bounded 3-hour OpenWeather periods;
-  requires explicit location sharing and `OPENWEATHER_API_KEY`
+- `POST /api/v1/location/forecast` - return a bounded local forecast using Open-Meteo by default,
+  OpenWeather only when `OPENWEATHER_ENABLED=true` and its key is configured; Open-Meteo is the
+  fallback
 - `POST /api/v1/location/weather` - fetch current weather for coordinates explicitly shared by
-  the signed-in user; requires `OPENWEATHER_API_KEY`
+  the signed-in user; Open-Meteo is the free default, with OpenWeather opt-in via
+  `OPENWEATHER_ENABLED=true` and its key, and Open-Meteo used as fallback
 - `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
   ±100 m; uses OpenStreetMap Overpass with a category- and bounding-box-filtered Photon fallback
   when Overpass is unavailable. Results are OSM listings and may be incomplete or outdated.
 - `GET /api/v1/location/nearby-provider` - report whether nearby searches use public OpenStreetMap
   or the explicitly enabled Google Places provider; never returns API key material
+- `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
+  never returns API key material
 - `POST /api/v1/research/tasks` - start authenticated Tavily Deep Research (requires a unique
   `Idempotency-Key`; defaults to `mini`; `pro` additionally requires `confirmHighCost: true`)
 - `GET /api/v1/research/tasks?limit=20&before=<task-id>` - list your recent task summaries
@@ -248,10 +252,13 @@ background. Native location tracking is also subject to OS permission, backgroun
 policy. The recent history is bounded, held in tab memory only, and can be deleted. No raw Wi-Fi
 scan, BLE discovery, or network traffic access is implemented.
 An optional **Weather now** action makes a separate request only after the user clicks it.
-The server rounds coordinates to two decimal places before sending them to OpenWeather and does
-not save the coordinates or weather result. Add `OPENWEATHER_API_KEY` to the server environment;
-the key stays server-side. Check [OpenWeather API documentation](https://openweathermap.org/api/current)
-and [pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
+The server uses Open-Meteo by default, even if an OpenWeather key is present. OpenWeather is used
+only when both `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` are configured; it falls back
+to Open-Meteo if that request fails. OpenWeather may have usage charges, so check your account's
+terms before enabling it. Coordinates sent to OpenWeather are rounded to two decimal places.
+Weather data is not saved. Keep provider keys server-side and check
+[OpenWeather API documentation](https://openweathermap.org/api/current) and
+[pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
 Reverse geocoding is a separate, authenticated endpoint. Its default area lookup rounds coordinates
 to three decimals (about a 100 m grid) before requesting the public OpenStreetMap Nominatim service.
 A distinct precise
@@ -282,8 +289,11 @@ be incomplete.
 
 Google Places (New) is an optional alternative for business listings. It remains disabled unless
 both `GOOGLE_PLACES_ENABLED=true` and `GOOGLE_PLACES_API_KEY` are set in the backend environment.
-When enabled, it replaces OpenStreetMap for nearby searches; Google results are sorted nearest-first
-and show Google Maps links/attribution. Each search sends the user's device coordinates to Google.
+When enabled, it is tried first for nearby searches; Google results are sorted nearest-first and
+show Google Maps links/attribution. If a Google request fails, the server logs the provider failure
+and retries that search against OpenStreetMap. Each Google attempt sends the user's device
+coordinates to Google. Check `GET /api/v1/location/providers` to see the configured preference and
+fallback; the response never includes credentials.
 The API requires a Google Cloud project, Places API (New), billing, and may incur charges. Restrict
 the key to Places API and your server, and set project quotas/budget alerts before enabling it.
 Check Google's [current pricing](https://mapsplatform.google.com/pricing/) and
@@ -334,12 +344,13 @@ native iOS/Android speech frameworks are not implemented or device-tested. Do no
 as a background or always-listening assistant.
 Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
 the persistent “Always share location” option is off. Asking “Where am I?” triggers an area-level
-Nominatim lookup; “what places are around me?” and requests for nearby categories use the
-OpenStreetMap nearby service (five requests per user per hour, within 5 km). Categories include
+Nominatim lookup; “what places are around me?” and requests for nearby categories use the selected
+nearby provider (five requests per user per hour, within 5 km). Categories include
 hospitals, pharmacies, food, groceries, fuel, healthcare, hotels, banks, ATMs, parks, transit, and
 post offices. These location answers are based directly on geocoder/map results and do not call web
-search or the language model to guess place names. Local weather questions use OpenWeather when
-`OPENWEATHER_API_KEY` is configured (ten requests per user per hour). Map results may be
+search or the language model to guess place names. Local weather questions use Open-Meteo by
+default; OpenWeather is used only when `OPENWEATHER_ENABLED=true` and its key is configured (ten
+requests per user per hour, with Open-Meteo fallback). Map results may be
 incomplete; straight-line distance is not road distance, and a place's operating status is not
 verified. Place lookups do not need or consume web-search provider credentials. Location-less
 requests ask for browser location sharing instead of using IP location.

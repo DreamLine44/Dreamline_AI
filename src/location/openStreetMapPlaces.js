@@ -322,6 +322,8 @@ async function mapWithConcurrency(items, concurrency, mapper) {
 }
 
 export class OpenStreetMapPlacesService {
+  provider = "openstreetmap";
+
   constructor({ fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     this.fetchImpl = fetchImpl;
     this.timeoutMs = timeoutMs;
@@ -437,12 +439,15 @@ export class OpenStreetMapPlacesService {
           throw new AppError("OpenStreetMap returned an invalid nearby search response.", 502, "NEARBY_SEARCH_INVALID_RESPONSE");
         }
 
+        const results = normalizeResults(payload.elements, definition.label, origin);
+        if (results.length === 0) continue;
+
         return {
           provider: "openstreetmap",
           category: definition.label,
           radiusMeters,
           retrievedAt: new Date().toISOString(),
-          results: normalizeResults(payload.elements, definition.label, origin),
+          results,
           attribution: "© OpenStreetMap contributors",
           attributionUrl: "https://www.openstreetmap.org/copyright"
         };

@@ -1,6 +1,6 @@
 # Universal AI Implementation Status
 
-_Last updated after Batch 3 (routing, reliability, usage, central AI service). Test counts below were measured, not assumed._
+_Implementation notes reconciled during the provider-wiring audit._
 
 ## Completed
 - Express app/server separation; graceful shutdown on SIGTERM/SIGINT; clean exit (code 1) on
@@ -73,12 +73,17 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   `TAVILY_API_KEY` is configured. It remains separate from one-shot search and requires a task
   request; `pro` requires explicit `confirmHighCost: true`. Provider quotas/billing are account-
   dependent and are not controlled by the free-only AI model allowlist.
-- **Location (Phase 5)**: browser geolocation remains permission-gated. Chat shares only a fresh,
+- **Location (Phase 5)**: browser geolocation remains permission-gated. The Capacitor app also
+  uses OS location permissions and native geolocation on Android/iOS, with an opt-in background
+  watcher subject to each OS's permissions and execution limits. Android additionally has a native
+  motion/orientation sensor plugin; iOS sensor streaming is not implemented. Chat shares only a fresh,
   timestamped, one-time reading. Nearby supports one-shot readings plus explicit foreground
   `watchPosition` tracking, pauses when the tab is hidden, estimates movement only from reliable
   successive fixes, and keeps at most 100 timestamped fixes in tab memory with deletion controls.
-  Tracking/history are not persisted to browser storage or the server; no motion classification,
-  background GPS, Wi-Fi scanning, BLE, Android, or iOS native adapter is implemented.
+  Tracking/history are not persisted to browser storage or the server. Sensor access and background
+  location are platform-dependent and have not been verified on physical devices in this audit.
+  Wi-Fi scanning and Bluetooth/BLE discovery are not implemented; browser geolocation does not grant
+  those capabilities.
   Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
   100 m grid); a separately disclosed opt-in can send unrounded coordinates to Nominatim for the
   best available address. Both modes use the public
@@ -91,12 +96,16 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   approximate area. The result is not independently verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
-  provider. Generic “what places are nearby/around me?” requests and specific categories use the
-  existing OpenStreetMap nearby service; mapping
-  results are bounded to 5 km, rate-limited to five chat lookups per user per hour, and may be
-  incomplete. Opening status is not verified. Local weather prompts also use the existing
-  OpenWeather integration when configured, carry provider observation time separately from
-  retrieval time, and are limited to ten chat checks per user per hour.
+  provider. Generic “what places are nearby/around me?” requests and specific categories use
+  OpenStreetMap by default; Google Places is selected only when
+  `GOOGLE_PLACES_ENABLED=true` and a key is configured, then falls back to OpenStreetMap on
+  provider failure. Provider diagnostics expose the selected and fallback provider without keys.
+  Mapping results are bounded to 5 km, rate-limited to five chat lookups per user per hour, and may be
+  incomplete. Opening status is not verified. Local weather uses keyless Open-Meteo by default.
+  OpenWeather is selected only when `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` is
+  configured; it falls back to Open-Meteo on provider failure. Weather results carry provider
+  observation time separately from retrieval time and are limited to ten chat checks per user per
+  hour.
   Weather, nearby, and geocoder calls are tested with mocked responses; no live provider call has
   been made. Public OpenStreetMap services are best-effort and unsuitable for high-volume use.
 - **Browser voice (web capability only)**: browser speech recognition supports English/Spanish
@@ -110,22 +119,18 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   recognition may process audio externally; DreamLine does not receive raw audio through that
   legacy path. Voice turns use the same free-only model-routing policy as text chat. Free provider
   access may still have quotas, availability limits, or changing terms. Wake words,
-  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS adapters,
+  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines,
   and background voice execution remain unimplemented or unverified.
-- **Asynchronous deep research (Phase 3)**: authenticated owner-scoped task endpoints and storage
-  exist, but no deep-research provider is registered by the production server. Requests return
-  `DEEP_RESEARCH_UNAVAILABLE`; this feature must not be described as active until a provider is
-  deliberately integrated and its usage/billing safeguards are reviewed.
 - **Browser chat MVP**: same-origin sign-up/sign-in, authenticated chat shell, recent conversation
   list, new conversation on first message, and incremental SSE rendering.
 
 ## Test results
-- Latest full `npm test` run: **413 passed, 0 failed**, including the configured MongoDB integration
-  suites. `npm run check` passed **136/136** files.
-- No live AI or research provider request was made in this validation run.
-- Live provider discovery passed for Groq, Gemini, and OpenRouter.
-- A tiny Groq generation and stream both passed. OpenRouter generation was rate-limited with HTTP
-  429, so it remains provider-dependent.
+- Latest full `npm test` run: **508 passed, 0 failed**, including the configured MongoDB integration
+  suites. `npm run check` passed **159/159** files. Frontend typecheck and backend-mode production
+  build passed.
+- This audit used mocked external provider responses; it made no live AI, search, weather, or
+  places requests. Provider credentials, account quotas, and billing status must still be checked
+  in each provider's dashboard.
 - Historical live Tavily and Firecrawl checks were recorded for earlier configurations. The
   current server wiring now activates the adapters when keys are configured; this update was
   verified with mocked tests only and made no live provider calls.

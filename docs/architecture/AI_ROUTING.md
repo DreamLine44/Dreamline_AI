@@ -177,7 +177,9 @@ Invalid values stop start-up with a precise message.
 - Scoring weights are sensible defaults, not tuned on real traffic.
 - Token counts used for planning are estimates (4 chars/token ASCII, 1 per other character).
 - No provider quota/headroom awareness beyond 429/quota errors and Retry-After.
-- Tool calls are returned, not executed (tool registry and approvals are a later batch).
+- Generic model-generated tool calls are validated and returned, not executed by `AiService`.
+  Application-level web research and location/weather/nearby lookups use separate, explicit
+  orchestrators; a model cannot use tool-call output to invoke arbitrary integrations.
 - Context trimming drops old messages; it does not summarise them.
 
 ## 10. Persistent conversations

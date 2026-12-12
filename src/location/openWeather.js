@@ -49,6 +49,9 @@ function parseCurrentWeather(payload) {
 }
 
 export class OpenWeatherService {
+  id = "openweather";
+  displayName = "OpenWeather";
+
   constructor({ apiKey = "", fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
     this.apiKey = apiKey;
     this.fetchImpl = fetchImpl;
@@ -62,7 +65,7 @@ export class OpenWeatherService {
   async currentWeather({ latitude, longitude }) {
     this.requireConfigured();
     validateCoordinates(latitude, longitude);
-    return this.request("/data/2.5/weather", {
+    const result = await this.request("/data/2.5/weather", {
       latitude,
       longitude,
       parse: parseCurrentWeather,
@@ -70,6 +73,7 @@ export class OpenWeatherService {
       invalidMessage: "OpenWeather returned an invalid weather response.",
       failureMessage: "OpenWeather could not provide local weather."
     });
+    return { ...result, provider: this.id, attribution: "Weather data by OpenWeather" };
   }
 
   async forecast({ latitude, longitude }) {
@@ -84,7 +88,7 @@ export class OpenWeatherService {
       invalidMessage: "OpenWeather returned an invalid forecast response.",
       failureMessage: "OpenWeather could not provide the weather forecast."
     });
-    return result;
+    return { ...result, provider: this.id, attribution: "Weather data by OpenWeather" };
   }
 
   requireConfigured() {

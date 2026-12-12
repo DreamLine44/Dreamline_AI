@@ -99,6 +99,11 @@ const googlePlacesApiKey = readString("GOOGLE_PLACES_API_KEY");
 if (googlePlacesEnabled && !googlePlacesApiKey) {
   throw new Error("GOOGLE_PLACES_API_KEY is required when GOOGLE_PLACES_ENABLED=true.");
 }
+const openWeatherEnabled = readBoolean("OPENWEATHER_ENABLED");
+const openWeatherApiKey = readString("OPENWEATHER_API_KEY");
+if (openWeatherEnabled && !openWeatherApiKey) {
+  throw new Error("OPENWEATHER_API_KEY is required when OPENWEATHER_ENABLED=true.");
+}
 
 const logLevel = readString("LOG_LEVEL", nodeEnv === "test" ? "error" : "info");
 if (!LOG_LEVELS.includes(logLevel)) {
@@ -125,7 +130,8 @@ export const env = Object.freeze({
   braveSearchApiKey: readString("BRAVE_SEARCH_API_KEY"),
   firecrawlApiKey: readString("FIRECRAWL_API_KEY"),
   jinaApiKey: readString("JINA_API_KEY"),
-  openWeatherApiKey: readString("OPENWEATHER_API_KEY"),
+  openWeatherEnabled,
+  openWeatherApiKey,
   googlePlacesEnabled,
   googlePlacesApiKey,
   jwtAccessSecret: jwtSecret,

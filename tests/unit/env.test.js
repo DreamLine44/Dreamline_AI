@@ -54,6 +54,14 @@ test("OpenWeather key is optional and loaded from the server environment", () =>
   const result = loadEnv({ OPENWEATHER_API_KEY: "weather-test-key" });
   assert.equal(result.ok, true, result.err);
   assert.equal(JSON.parse(result.out).openWeatherApiKey, "weather-test-key");
+  assert.equal(JSON.parse(result.out).openWeatherEnabled, false);
+
+  const enabled = loadEnv({ OPENWEATHER_ENABLED: "true", OPENWEATHER_API_KEY: "weather-test-key" });
+  assert.equal(enabled.ok, true, enabled.err);
+  assert.equal(JSON.parse(enabled.out).openWeatherEnabled, true);
+
+  assert.match(loadEnv({ OPENWEATHER_ENABLED: "true" }).err, /OPENWEATHER_API_KEY is required/);
+  assert.match(loadEnv({ OPENWEATHER_ENABLED: "yes" }).err, /OPENWEATHER_ENABLED must be true or false/);
 });
 
 test("Google Places is disabled by default and requires an explicit enabled flag and key", () => {

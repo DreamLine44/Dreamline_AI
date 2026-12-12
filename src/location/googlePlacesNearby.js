@@ -6,7 +6,7 @@ const FIELD_MASK = "places.id,places.displayName,places.location,places.formatte
 const MAX_RESULTS = 20;
 const RESULT_LIMIT = 20;
 const MAX_RADIUS_METERS = 5000;
-const GOOGLE_TYPES = Object.freeze({
+const CATEGORY_TYPES = {
   pharmacy: ["pharmacy"],
   food: ["restaurant", "cafe", "fast_food_restaurant"],
   groceries: ["supermarket", "convenience_store"],
@@ -20,6 +20,10 @@ const GOOGLE_TYPES = Object.freeze({
   parks: ["park", "garden"],
   transit: ["bus_station", "train_station", "transit_station"],
   post_offices: ["post_office"]
+};
+const GOOGLE_TYPES = Object.freeze({
+  ...CATEGORY_TYPES,
+  places: [...new Set(Object.values(CATEGORY_TYPES).flat())]
 });
 const CATEGORY_LABELS = Object.freeze({
   pharmacy: "Pharmacy",
@@ -34,7 +38,8 @@ const CATEGORY_LABELS = Object.freeze({
   shopping: "Shopping centres",
   parks: "Parks",
   transit: "Public transport",
-  post_offices: "Post offices"
+  post_offices: "Post offices",
+  places: "Nearby places"
 });
 
 function isCoordinate(latitude, longitude) {

@@ -30,6 +30,27 @@ test("Google Places nearby search uses the fresh device center and sorts places 
     }
   });
 
+  test("Google Places supports the generic nearby places category", async () => {
+    let requestBody;
+    const service = new GooglePlacesNearbyService({
+      apiKey: "test-key",
+      fetchImpl: async (_url, options) => {
+        requestBody = JSON.parse(options.body);
+        return Response.json({ places: [] });
+      }
+    });
+
+    const result = await service.searchNearby({
+      latitude: 0,
+      longitude: 0,
+      category: "places",
+      radiusMeters: 1000
+    });
+
+    assert.ok(requestBody.includedTypes.length > 1);
+    assert.equal(result.category, "Nearby places");
+  });
+
   const result = await service.searchNearby({
     latitude: 14.72,
     longitude: -17.47,

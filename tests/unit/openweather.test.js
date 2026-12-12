@@ -43,7 +43,9 @@ test("OpenWeather requests metric current weather with rounded coordinates and n
     temperatureC: 29.5,
     feelsLikeC: 33.2,
     humidityPercent: 72,
-    windSpeedMetersPerSecond: 4.1
+    windSpeedMetersPerSecond: 4.1,
+    provider: "openweather",
+    attribution: "Weather data by OpenWeather"
   });
 });
 
