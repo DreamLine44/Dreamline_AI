@@ -49,12 +49,9 @@ a conversational companion combined with an authorized tool-using assistant.
 - **Web research**: use **Research next message** for one-time consent, or enable the per-account
   **Auto-search when useful** preference. Automatic mode searches for current facts or explicit
   requests for online evidence, but skips greetings and ordinary stable/general questions. It
-  rotates across configured Tavily, Exa, and Brave providers and fails over on provider errors or
-  empty results; provider-specific cooldowns reduce repeated calls to quota-limited or unavailable
-  services. The preference is stored in this browser for the signed-in account and is off by default.
-  Requests to summarize/read one explicitly linked HTTPS page are routed to page extraction; PDF
-  URLs prefer Jina Reader and other pages prefer Firecrawl, using Jina when Firecrawl is
-  unconfigured.
+  uses keyless DuckDuckGo search and falls back between its supported search interfaces. The
+  preference is stored in this browser for the signed-in account and is off by default. Requests to
+  summarize/read one explicitly linked HTTPS page use Jina Reader.
   API clients can set `researchMode` to `search` or `extract`, and may pin a provider with
   `researchProvider` for search mode. Up to five deduplicated HTTPS sources, bounded snippets, and
   available publication dates are passed to the configured AI provider. Response metadata records the research provider
@@ -64,20 +61,13 @@ a conversational companion combined with an authorized tool-using assistant.
   source list; they are not appended to the answer text. Detected
   current-affairs or explicit online-search requests receive a clear in-chat notice when research is
   off; they are not sent to the AI to guess. A search with no usable evidence also cannot reach the
-  AI model. Provider-using chat research is limited to 20 requests per account per hour and requires
-  at least one configured search provider key. Auto-search on ordinary messages does not consume
-  this quota. Rotation spreads requests but does not guarantee a provider's
-  monthly budget; a fallback turn may consume quota from more than one provider.
-- Web search uses a provider-neutral backend interface with Tavily as the initial rotation
-  preference, Exa for independent search, and Brave Search for independent-index LLM Context
-  results. Keys remain
-  server-side and are configured with `TAVILY_API_KEY`, `EXA_API_KEY`, and
-  `BRAVE_SEARCH_API_KEY`.
+  AI model. Provider-using chat research is limited to 20 requests per account per hour. The
+  keyless DuckDuckGo provider is available without a search API key. Auto-search on ordinary
+  messages does not consume this quota. Tavily, Exa, Brave, and Firecrawl adapters are not registered in the production
+  runtime, even if their environment variables are present. Do not rely on those keys being used.
 - **On-demand website extraction**: signed-in users can request one public HTTPS page as bounded
-  Markdown through Firecrawl or Jina Reader. PDF URLs prefer Jina Reader; ordinary pages prefer
-  Firecrawl, and use Jina when Firecrawl is unconfigured. Results are not stored by DreamLine AI;
-  both providers receive no-cache and do-not-track signals. Extracted page text is untrusted data
-  and is not automatically sent to the chat model.
+  Markdown through Jina Reader. The response is not stored by DreamLine AI; extracted page text is
+  untrusted and is not automatically sent to the chat model.
 - automated tests (see Tests)
 
 The full product is **not complete yet**. General-purpose memory, agents, autonomous research,
@@ -187,10 +177,11 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/activities` - create an activity (`title`, optional `notes` and `status`)
 - `PATCH /api/v1/activities/:id` - edit an activity or change its status
 - `DELETE /api/v1/activities/:id` - delete an activity
+- `GET /api/v1/ai/providers` - authenticated provider/model readiness diagnostics, including
+  capability and free-policy eligibility; never returns API keys or provider endpoints
 - `GET /api/v1/research/status` - check which search providers are configured
 - `POST /api/v1/research/extract` - extract one page (`{ "url": "https://..." }`); authenticated
-  and limited to five pages per account per hour; Jina Reader works without a key at a lower rate
-  limit, and `JINA_API_KEY` is optional for higher limits; Firecrawl requires `FIRECRAWL_API_KEY`
+  and limited to five pages per account per hour; uses Jina Reader without an API key
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
   `"precise": true` after separate user consent to send unrounded coordinates for the best
   provider-supplied address; no provider key required
@@ -204,12 +195,10 @@ the returned changes and run your own tests before using them.
   when Overpass is unavailable. Results are OSM listings and may be incomplete or outdated.
 - `GET /api/v1/location/nearby-provider` - report whether nearby searches use public OpenStreetMap
   or the explicitly enabled Google Places provider; never returns API key material
-- `POST /api/v1/research/tasks` - start authenticated Tavily Deep Research (requires a unique
-  `Idempotency-Key`; body `{ "input": "...", "model": "mini" }`, model defaults to `mini`;
-  `model: "pro"` additionally requires `confirmHighCost: true`)
-- `GET /api/v1/research/tasks?limit=20&before=<task-id>` - list your recent research task
-  summaries (limit 1-50; report bodies are omitted); use `nextBefore` as the next-page cursor
-- `GET /api/v1/research/tasks/:taskId` - retrieve the current status or completed report
+- `POST /api/v1/research/tasks` - asynchronous deep research (currently unavailable because no
+  deep-research provider is registered; returns `DEEP_RESEARCH_UNAVAILABLE`)
+- `GET /api/v1/research/tasks` and `/api/v1/research/tasks/:taskId` - task history/status
+  (requires an enabled deep-research provider)
 - `POST /api/v1/projects/audit` - multipart form with `project` file and
   `confirmProviderProcessing=true`; authenticated, returns a patched ZIP
 
@@ -231,9 +220,9 @@ history. Attachment names are retained as labels. See the attachment privacy and
 Up to 20 active account activities are also supplied as context; activity names and notes are sent
 to the configured AI provider with the chat request. The assistant may suggest tracking a plan, but
 it does not save or change activities without the user's action in the tracker.
-Set `"research": true` on a conversation message or stream request to request Tavily search or
+Set `"research": true` on a conversation message or stream request to request DuckDuckGo search or
 single-page extraction for that message; omit it or set it to `false` for ordinary chat. API
-clients may select Exa or Brave for search mode. The web UI provides this as a
+clients may select the registered `"duckduckgo"` provider. The web UI provides this as a
 one-message toggle.
 Conversation generation may include a one-time `locationContext` with numeric `latitude`,
 `longitude`, device-reported `accuracy`, and an ISO `timestamp`. The server rejects stale readings
@@ -354,20 +343,18 @@ verified. Place lookups do not need or consume web-search provider credentials. 
 requests ask for browser location sharing instead of using IP location.
 
 When research is authorized by **Research next message** or the per-account **Auto-search when
-useful** preference, the full chat message and up to two recent user messages may be sent to a
-search provider. The preference is saved in browser local storage for the current account and is
-off by default. Automatic mode uses deterministic freshness and explicit-search-intent rules:
+useful** preference, the full chat message and up to two recent user messages may be sent to
+DuckDuckGo. The preference is saved in browser local storage for the current account and is off by
+default. Automatic mode uses deterministic freshness and explicit-search-intent rules:
 current information, local discovery questions, and direct requests for online evidence trigger research; ordinary stable
 questions, greetings, and writing help do not. With `"research": true`, `"researchMode"` may be
 `"search"`, `"extract"`, or `"auto"` (the default); auto mode extracts a single linked page when
 the message asks to read, summarize, analyze, or review it. Explicit extraction requires exactly
-one HTTPS URL. `"researchProvider": "exa"` or `"researchProvider": "brave"` pins that provider and
-disables automatic fallback for the request.
+one HTTPS URL. The only registered search provider is `"duckduckgo"`; setting any other provider
+does not enable its API integration.
 
-Automatic search rotates round-robin across configured providers; rate/quota failures are cooled
-down for five minutes, authentication failures for one hour, and other transient failures for 30
-seconds. If a provider fails or returns no usable sources, another configured provider may be tried.
-These cooldowns are process-local and reset on restart. The app never searches in the background,
+The DuckDuckGo adapter can use its own HTML fallback when its primary search interface fails. The
+app never searches in the background,
 and does not send anything to a web-search provider while research is off. For current-affairs or
 explicit search requests with research off, the app returns a saved in-chat explanation instead of
 asking the model to guess. It also does not ask the model to answer when all providers return no
@@ -378,59 +365,12 @@ rounded coordinates to the public Nominatim service to identify an approximate a
 only that area name in the query sent to the selected search provider. Without a shared location,
 the app does not send a location-based query and the assistant is expected to request permission
 instead of substituting IP location.
-Brave results are not stored as raw
-search results. Source URLs are normalized and
-deduplicated; available publication dates are retained as provider-reported metadata, not
-independently verified. Response source metadata includes provider and retrieval time. The model
-is instructed to compare sources and disclose conflicts or stale evidence.
-Brave's terms restrict retaining/redistributing results and using them to train, evaluate, or
-otherwise improve AI models or services; they also require customer end-user terms and appropriate
-privacy notices/consent. Review the [Brave API terms](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service)
-before enabling it for real users. Search queries are sent to the selected provider.
-To enable alternatives, set `EXA_API_KEY` and/or `BRAVE_SEARCH_API_KEY` in the server's
-environment. Provider API URLs are fixed to the official HTTPS endpoints, so no endpoint URL
-variables are required. The browser automatically rotates among configured search providers;
-API clients can pin one with the `researchProvider` request field.
-
-Provider costs and access requirements vary: [Exa Lite](https://exa.ai/pricing) lists $4 per
-1,000 requests and a $10 monthly Starter credit without a card; [Brave Search](https://api-dashboard.search.brave.com/documentation/pricing)
-lists $5 per 1,000 requests, $5 monthly credits, and requires a card to subscribe.
-[Parallel Search](https://docs.parallel.ai/getting-started/pricing) lists $1-$5 per 1,000 requests;
-its API Build plan requires a card and advertises $5 monthly credits plus signup credits, while its
-free Search MCP is positioned for personal use. Parallel was not added because its search overlaps
-these providers and its Task API overlaps the existing Tavily Deep Research flow. Re-check provider
-pricing, limits, and terms before enabling paid usage.
-Tavily's current free Researcher tier offers 1,000 API
-credits per month without a credit card, and basic search costs one credit. Check
-the account's billing configuration and current terms at
-https://www.tavily.com/pricing and search API details at
-https://docs.tavily.com/documentation/api-reference/endpoint/search. For this development setup,
-add your key to `.env.development.local` as `TAVILY_API_KEY=...`, then restart the server. Keep it
-private; do not put it in `ai-models.free-only.json` or browser code, and do not replace existing
-environment settings. Disable Pay-as-you-go if you do not want usage beyond free credits billed.
-Without any configured search key, chat research remains unavailable. A research-enabled turn can
-consume provider quota even if the AI response later fails, and fallback may consume more than one
-provider's quota.
-Deep Research is a separate, asynchronous Tavily task; use the task endpoints above rather than
-the one-shot Search toggle. It is not automatically started from chat because it can consume
-substantially more credits and requires task polling. Tavily currently documents dynamic Research
-costs of 4-110 credits for `mini` and 15-250 credits for `pro`; the app defaults to `mini`, limits
-new tasks to three per user per hour, and requires `confirmHighCost: true` before submitting `pro`.
-Each task is persisted with owner-scoped access and an idempotency key.
-Website extraction is a separate, explicit, single-page action; it does not crawl links or add page
-content to conversation history. The Firecrawl key is server-side and optional; Jina Reader can be
-used without a key, while `JINA_API_KEY` raises its rate limit. Add either key to
-`.env.development.local` and restart the server. PDF URLs prefer Jina Reader; other pages prefer
-Firecrawl, and Jina is used for ordinary pages when Firecrawl is unconfigured. Both adapters return
-at most 24,000 characters, send no-cache/do-not-track signals, and Jina checks
-robots.txt through its documented `X-Robots-Txt` header. Requests are restricted to HTTPS
-public-domain URLs and limited to five pages per account per hour. Research response metadata
-includes the provider and retrieval timestamp; provider-reported publication dates are explicitly
-not independently verified. Search results without usable content are rejected before reaching the
-AI. Jina Reader has not been live-verified from
-this app; current Jina limits and terms are at [Jina Reader](https://jina.ai/reader/). Firecrawl
-basic page-scrape costs and terms can change; see its [pricing](https://www.firecrawl.dev/pricing)
-and [API documentation](https://docs.firecrawl.dev/api-reference/endpoint/scrape).
+Source URLs are normalized and deduplicated; available publication dates are retained as
+provider-reported metadata, not independently verified. Search results and extracted content are
+transient. No Tavily, Exa, Brave, Firecrawl, or asynchronous Deep Research provider is currently
+registered by `src/server.js`. Their environment keys may be present but are ignored by this
+runtime; registering them would require a separate explicit decision about quota and billing.
+Jina Reader is used for extraction without a key and is subject to that service's limits and terms.
 Project audits accept one upload up to 20 MiB, with at most 400 archive entries, 12 MiB per
 expanded file, and 40 MiB expanded total. AI review skips secret-like files/content, binaries,
 dependency/build/tool directories, lockfiles, unsupported file types, files above 16,000

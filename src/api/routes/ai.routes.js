@@ -68,18 +68,39 @@ export function createAiRouter({
   router.get("/providers", authenticate, asyncHandler(async (req, res) => {
     const runtime = resolveRuntime(req);
     if (!runtime) throw new AppError("The AI service is not available.", 503, "AI_SERVICE_UNAVAILABLE");
+    await runtime.ensureModelsReady?.();
     const providers = runtime.providers.describe().map((provider) => ({
       id: provider.id,
       configured: provider.configured,
+      features: provider.features,
       ...(provider.unconfiguredReason ? { unconfiguredReason: provider.unconfiguredReason } : {}),
       discovery: provider.discovery
         ? {
             state: provider.discovery.state,
+            ...(provider.discovery.at ? { at: new Date(provider.discovery.at).toISOString() } : {}),
+            ...(provider.discovery.count !== undefined ? { modelCount: provider.discovery.count } : {}),
             ...(provider.discovery.errorKind ? { errorKind: provider.discovery.errorKind } : {})
           }
         : { state: "never" }
     }));
-    const allowedModels = runtime.models.list()
+    const allModels = runtime.models.list();
+    const modelDiagnostics = allModels.map((model) => {
+      const provider = runtime.providers.get(model.providerId);
+      const freeEligibility = runtime.freeModels?.isEligible(model, provider);
+      const health = runtime.health?.peek(model.providerId, model.ref);
+      return {
+        ref: model.ref,
+        displayName: model.displayName,
+        status: model.status,
+        ...(model.statusReason ? { statusReason: model.statusReason } : {}),
+        kind: model.kind,
+        capabilities: model.capabilities,
+        freeEligible: freeEligibility?.eligible ?? true,
+        ...(freeEligibility?.reason ? { freeEligibilityReason: freeEligibility.reason } : {}),
+        ...(health ? { health } : {})
+      };
+    });
+    const allowedModels = allModels
       .filter((model) => model.status === "available")
       .filter((model) => runtime.freeModels?.isEligible(model, runtime.providers.get(model.providerId)).eligible ?? true)
       .map((model) => model.ref);
@@ -87,6 +108,9 @@ export function createAiRouter({
       success: true,
       data: {
         providers,
+        models: modelDiagnostics.slice(0, 250),
+        totalModels: modelDiagnostics.length,
+        modelsTruncated: modelDiagnostics.length > 250,
         allowedModels,
         policy: runtime.config.freeOnlyMode ? "free-only" : "allowlist",
         discoveryOnStart: runtime.config.discoverOnStart,

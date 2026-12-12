@@ -243,6 +243,18 @@ test("polling a pending task reports provider unavailability explicitly", async 
   });
 });
 
+test("starting deep research does not suggest an inactive API key will enable the feature", async () => {
+  const store = new FakeResearchTaskStore();
+  await withServer({ store, service: undefined }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/tasks`, { input: "compare options" });
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.equal(body.error.code, "DEEP_RESEARCH_UNAVAILABLE");
+    assert.match(body.error.message, /not enabled for this deployment/);
+    assert.doesNotMatch(body.error.message, /TAVILY_API_KEY/);
+  });
+});
+
 test("research archive lists only the owner's task summaries with bounded cursor pagination", async () => {
   const store = new FakeResearchTaskStore();
   for (const [userId, input] of [

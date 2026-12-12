@@ -80,19 +80,27 @@ test("missing AI runtime returns a clear service-unavailable response", async ()
 });
 
 test("provider status is authenticated and never exposes secrets or endpoints", async () => {
+  let modelsReady = false;
   const runtime = {
     config: { discoverOnStart: true, freeOnlyMode: true },
+    async ensureModelsReady() {
+      modelsReady = true;
+    },
     providers: {
+      get: () => undefined,
       describe: () => [
-        { id: "groq", configured: true, discovery: { state: "succeeded" } },
-        { id: "gemini", configured: false, unconfiguredReason: "GEMINI_API_KEY is not set", discovery: { state: "never" } }
+        { id: "groq", configured: true, features: ["chat"], discovery: { state: "succeeded" } },
+        { id: "gemini", configured: false, features: ["chat"], unconfiguredReason: "GEMINI_API_KEY is not set", discovery: { state: "never" } }
       ]
     },
     models: {
-      list: () => [
-        { ref: "groq:llama", status: "available" },
-        { ref: "gemini:secret-model", status: "disabled" }
-      ]
+      list: () => {
+        assert.equal(modelsReady, true, "provider status waits for initial discovery");
+        return [
+          { ref: "groq:llama", providerId: "groq", status: "available", capabilities: {}, kind: "chat" },
+          { ref: "gemini:secret-model", providerId: "gemini", status: "disabled", capabilities: {}, kind: "chat" }
+        ];
+      }
     }
   };
 

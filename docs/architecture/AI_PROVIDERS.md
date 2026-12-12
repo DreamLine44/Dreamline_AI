@@ -145,9 +145,10 @@ discovery also refreshes periodically, so discontinued models disappear from the
 Rate-limited models are not permanently removed; the existing health monitor applies cooldowns,
 then makes them eligible again after the cooldown or successful probe.
 
-The allowlist applies to chat model routing, not to web research or page extraction. Search and
-extraction providers such as Tavily, Exa, Brave, Firecrawl, and Jina are configured separately and
-are invoked only by their corresponding features.
+The allowlist applies to chat model routing, not to web research or page extraction. In the current
+production runtime, chat research uses keyless DuckDuckGo and page extraction uses Jina Reader.
+Tavily, Exa, Brave, and Firecrawl keys are not wired into the runtime; setting them alone does not
+enable those services.
 
 UnoRouter models are discovered from the models returned for the configured API key; the allowlist
 does not pin a single model ID. Every discovered model that is allowed and compatible with the

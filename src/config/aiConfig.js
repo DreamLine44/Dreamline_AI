@@ -207,7 +207,7 @@ export function validateModelsConfig(json, { builtinIds = BUILTIN_PROVIDER_IDS }
   }
 
   const routing = validateRouting(json.routing, providerIds);
-  const freeOnly = { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 6 * 60 * 60 * 1000 };
+  const freeOnly = { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 300_000 };
   if (json.freeOnly !== undefined) {
     if (!isObj(json.freeOnly)) throw new AiConfigError("freeOnly must be an object.");
     only(json.freeOnly, ["refreshIntervalMs", "discoveryIntervalMs"], "freeOnly");
@@ -239,7 +239,7 @@ export function loadAiConfig(source = process.env, { isProduction = false, readF
     models: [],
     customProviders: [],
     routing: { providerPriority: [], modelPriority: [], outputReserve: undefined, weights: {} },
-    freeOnly: { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 6 * 60 * 60 * 1000 }
+    freeOnly: { refreshIntervalMs: 6 * 60 * 60 * 1000, discoveryIntervalMs: 300_000 }
   };
   const modelsPath = str(source, "AI_MODELS_CONFIG_PATH");
   if (modelsPath) {
@@ -278,6 +278,7 @@ export function loadAiConfig(source = process.env, { isProduction = false, readF
     requestTimeoutMs: int(source, "AI_REQUEST_TIMEOUT_MS", 60_000, { min: 1000, max: 600_000 }),
     streamIdleTimeoutMs: int(source, "AI_STREAM_IDLE_TIMEOUT_MS", 30_000, { min: 1000, max: 300_000 }),
     discoveryTimeoutMs: int(source, "AI_DISCOVERY_TIMEOUT_MS", 15_000, { min: 1000, max: 120_000 }),
+    modelDiscoveryIntervalMs: int(source, "AI_MODEL_DISCOVERY_INTERVAL_MS", models.freeOnly.discoveryIntervalMs, { min: 60_000, max: 604_800_000 }),
     discoverOnStart: bool(source, "AI_DISCOVER_ON_START", true),
     freeOnlyMode: bool(source, "FREE_ONLY_MODE", true),
     providers: Object.freeze({
@@ -331,6 +332,7 @@ export function describeAiConfig(config) {
   return {
     requestTimeoutMs: config.requestTimeoutMs,
     streamIdleTimeoutMs: config.streamIdleTimeoutMs,
+    modelDiscoveryIntervalMs: config.modelDiscoveryIntervalMs,
     discoverOnStart: config.discoverOnStart,
     freeOnlyMode: config.freeOnlyMode,
     providers: {

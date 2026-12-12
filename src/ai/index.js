@@ -57,6 +57,53 @@ export function createAiRuntime({ config, fetchImpl = globalThis.fetch, logger, 
     enabled: cfg.freeOnlyMode,
     logger
   });
+  const freeCatalogProviderIds = cfg.freeOnlyMode
+    ? providers.configured().map((provider) => provider.id).filter((id) => id === "gemini" || id === "cloudflare")
+    : [];
+  const readinessRetryMs = Math.min(cfg.modelDiscoveryIntervalMs, 60_000);
+  let readinessPromise;
+  let lastReadinessAttemptAt = 0;
+  const ensureModelsReady = () => {
+    const now = clock?.now ? clock.now() : Date.now();
+    const undiscoveredProviderIds = providers.configured()
+      .filter((provider) => {
+        const state = models.discoveryState(provider.id);
+        return state.state === "never" || (
+          state.state === "failed" && now - state.at >= readinessRetryMs
+        );
+      })
+      .map((provider) => provider.id);
+    const catalogState = freeCatalog.describe().providers;
+    const undiscoveredCatalogIds = freeCatalogProviderIds.filter((providerId) => {
+      const state = catalogState[providerId];
+      if (state?.state === "never") return true;
+      const lastRefreshAt = Date.parse(state?.lastRefreshAt ?? "");
+      return ["failed", "stale"].includes(state?.state)
+        && Number.isFinite(lastRefreshAt)
+        && now - lastRefreshAt >= readinessRetryMs;
+    });
+
+    if (!undiscoveredProviderIds.length && !undiscoveredCatalogIds.length) {
+      return readinessPromise ?? Promise.resolve([]);
+    }
+    if (readinessPromise) return readinessPromise;
+    if (lastReadinessAttemptAt && now - lastReadinessAttemptAt < readinessRetryMs) {
+      return Promise.resolve([]);
+    }
+
+    lastReadinessAttemptAt = now;
+    readinessPromise = Promise.all([
+      undiscoveredProviderIds.length
+        ? providers.discoverModels({ providerIds: undiscoveredProviderIds })
+        : Promise.resolve([]),
+      undiscoveredCatalogIds.length
+        ? freeCatalog.refresh({ providerIds: undiscoveredCatalogIds })
+        : Promise.resolve([])
+    ]).finally(() => {
+      readinessPromise = undefined;
+    });
+    return readinessPromise;
+  };
 
   const health = new HealthMonitor({
     now: clock?.now ? () => clock.now() : undefined,
@@ -65,7 +112,19 @@ export function createAiRuntime({ config, fetchImpl = globalThis.fetch, logger, 
   const router = new ModelRouter({ models, providers, health, routing: cfg.routing, freePolicy: freeModels });
   const executor = new FallbackExecutor({ health, config: cfg.executor, clock, random, logger });
   const usage = new UsageService({ store: usageStore ?? new MemoryUsageStore(), limits: cfg.usage.limits, logger });
-  const service = new AiService({ models, providers, router, executor, usage, logger });
+  const service = new AiService({ models, providers, router, executor, usage, logger, ensureModelsReady });
 
-  return Object.freeze({ config: cfg, providers, models, health, router, usage, service, freeModels });
+  return Object.freeze({
+    config: cfg,
+    providers,
+    models,
+    health,
+    router,
+    usage,
+    service,
+    freeModels,
+    freeCatalog,
+    freeCatalogProviderIds: Object.freeze(freeCatalogProviderIds),
+    ensureModelsReady
+  });
 }

@@ -151,7 +151,7 @@ export function createResearchRouter({
     const service = resolveService(req);
     if (!store) throw new AppError("Research task storage is not available.", 503, "RESEARCH_STORAGE_UNAVAILABLE");
     if (!service?.deepResearchConfigured) {
-      throw new AppError("Deep research is not configured. Add TAVILY_API_KEY to the server environment.", 503, "DEEP_RESEARCH_UNAVAILABLE");
+      throw new AppError("Deep research is not enabled for this deployment.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
 
     const existing = await store.findByIdempotencyKey({ userId: req.auth.userId, idempotencyKey });

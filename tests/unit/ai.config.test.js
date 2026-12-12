@@ -11,6 +11,7 @@ test("defaults: nothing configured, sensible timeouts, discovery on", () => {
   const c = load({});
   assert.equal(c.requestTimeoutMs, 60000);
   assert.equal(c.streamIdleTimeoutMs, 30000);
+  assert.equal(c.modelDiscoveryIntervalMs, 300000);
   assert.equal(c.discoverOnStart, true);
   assert.equal(c.providers.groq.apiKey, "");
   assert.equal(c.models.configured.length, 0);
@@ -32,6 +33,8 @@ test("invalid numbers, booleans and ids are rejected with clear messages", () =>
   assert.throws(() => load({ AI_REQUEST_TIMEOUT_MS: "10" }), /between/);
   assert.throws(() => load({ AI_DISCOVER_ON_START: "maybe" }), /true or false/);
   assert.equal(load({ AI_DISCOVER_ON_START: "false" }).discoverOnStart, false);
+  assert.throws(() => load({ AI_MODEL_DISCOVERY_INTERVAL_MS: "1000" }), /between 60000 and 604800000/);
+  assert.equal(load({ AI_MODEL_DISCOVERY_INTERVAL_MS: "900000" }).modelDiscoveryIntervalMs, 900000);
   assert.throws(() => load({ CLOUDFLARE_ACCOUNT_ID: "not-an-id" }), /32-character/);
   assert.throws(() => load({ CLOUDFLARE_AI_GATEWAY_ID: "bad id!" }), /invalid characters/);
 });
@@ -77,6 +80,8 @@ test("free-only mode and refresh intervals are validated and carried into the co
   }));
   assert.equal(c.freeOnlyMode, false);
   assert.deepEqual(c.freeOnly, { refreshIntervalMs: 120_000, discoveryIntervalMs: 180_000 });
+  assert.equal(c.modelDiscoveryIntervalMs, 180_000, "legacy models-file discovery interval remains a fallback");
+  assert.equal(load({ AI_MODEL_DISCOVERY_INTERVAL_MS: "900000", AI_MODELS_CONFIG_PATH: "/x/models.json" }, files(good)).modelDiscoveryIntervalMs, 900_000);
   assert.equal(describeAiConfig(c).freeOnlyMode, false);
   assert.throws(() => validateModelsConfig({ ...good, freeOnly: { refreshIntervalMs: 1 } }), /refreshIntervalMs/);
   assert.throws(() => validateModelsConfig({ ...good, freeOnly: { unknown: 1 } }), /unknown key "unknown"/);
@@ -171,6 +176,7 @@ test("the safe config view includes the new settings and still no secrets", () =
   const c = load({ GROQ_API_KEY: "gsk_secret_value_1234", AI_USER_DAILY_TOKEN_LIMIT: "500" });
   const view = describeAiConfig(c);
   assert.equal(view.usage.limits.dailyTokens, 500);
+  assert.equal(view.modelDiscoveryIntervalMs, 300000);
   assert.equal(view.retry.maxAttempts, 100);
   assert.equal(view.breaker.failureThreshold, 5);
   assert.ok(!JSON.stringify(view).includes("gsk_secret"));

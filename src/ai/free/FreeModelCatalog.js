@@ -79,6 +79,8 @@ export class FreeModelCatalog {
   #timer;
   #refreshInFlight;
   #refreshInFlightIds;
+  #loopActive = false;
+  #loopGeneration = 0;
 
   async #fetchText(url, signal) {
     const timeout = AbortSignal.timeout(this.timeoutMs);
@@ -170,18 +172,30 @@ export class FreeModelCatalog {
     return { providers, refreshIntervalMs: this.refreshIntervalMs, maxStaleMs: this.maxStaleMs, minFreeModels: { ...this.minFreeModels } };
   }
 
-  start({ signal } = {}) {
-    if (this.#timer) return;
-    const run = () => {
-      this.refresh({ signal }).catch((error) => this.logger.warn("free_model_catalog_refresh_crashed", { error: error?.message }));
+  start({ signal, providerIds = ["gemini", "cloudflare"] } = {}) {
+    if (this.#loopActive) return;
+    this.#loopActive = true;
+    const generation = ++this.#loopGeneration;
+    const run = async () => {
+      if (!this.#loopActive || generation !== this.#loopGeneration) return;
+      let delay = Math.min(this.refreshIntervalMs, 5 * 60 * 1000);
+      try {
+        const results = await this.refresh({ providerIds, signal });
+        if (results.every((result) => result.ok)) delay = this.refreshIntervalMs;
+      } catch (error) {
+        this.logger.warn("free_model_catalog_refresh_crashed", { error: error?.message });
+      }
+      if (signal?.aborted || !this.#loopActive || generation !== this.#loopGeneration) return;
+      this.#timer = setTimeout(run, delay);
+      this.#timer.unref?.();
     };
-    run();
-    this.#timer = setInterval(run, this.refreshIntervalMs);
-    this.#timer.unref?.();
+    void run();
   }
 
   stop() {
-    if (this.#timer) clearInterval(this.#timer);
+    this.#loopActive = false;
+    this.#loopGeneration += 1;
+    if (this.#timer) clearTimeout(this.#timer);
     this.#timer = undefined;
   }
 }

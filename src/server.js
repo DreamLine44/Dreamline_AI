@@ -6,10 +6,8 @@ import { logger } from "./core/utils/logger.js";
 import { describeAiConfig, loadAiConfig } from "./config/aiConfig.js";
 import { createAiRuntime } from "./ai/index.js";
 import { MongoUsageStore } from "./ai/usage/stores.js";
-import { InternetIntelligenceService } from "./research/InternetIntelligence.js";
+import { createInternetIntelligence } from "./research/createInternetIntelligence.js";
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
-import { DuckDuckGoSearchService } from "./research/duckDuckGoSearch.js";
-import { JinaReaderService } from "./research/jinaReader.js";
 import { OpenMeteoService } from "./location/openMeteo.js";
 import { NominatimReverseGeocodeService } from "./location/nominatimReverseGeocode.js";
 import { OpenStreetMapPlacesService } from "./location/openStreetMapPlaces.js";
@@ -52,21 +50,13 @@ async function start() {
   const usageStore = new MongoUsageStore();
   const ai = createAiRuntime({ config: loadAiConfig(process.env, { isProduction: env.isProduction }), logger, usageStore });
   app.locals.ai = ai;
-  const jinaReader = new JinaReaderService({ timeoutMs: 12_000 });
-  const duckDuckGo = new DuckDuckGoSearchService({
-    extractWebsite: (url, options) => jinaReader.extractWebsite(url, options),
-    logger
-  });
   app.locals.openWeather = new OpenMeteoService();
   app.locals.reverseGeocoder = new NominatimReverseGeocodeService();
   app.locals.openStreetMapPlaces = new OpenStreetMapPlacesService();
   app.locals.nearbyPlaces = app.locals.openStreetMapPlaces;
-  app.locals.internetIntelligence = new InternetIntelligenceService({
-    webSearchProviders: [duckDuckGo],
-    defaultWebSearchProvider: "duckduckgo",
-    logger,
-    websiteExtractionProviders: [jinaReader],
-    defaultWebsiteExtractionProvider: "jina"
+  app.locals.internetIntelligence = createInternetIntelligence({
+    config: env,
+    logger
   });
   app.locals.researchTaskStore = mongoResearchTaskStore;
   logger.info("AI configuration loaded", describeAiConfig(ai.config));
@@ -82,12 +72,12 @@ async function start() {
   // Model discovery talks to external providers, so it never blocks or fails startup.
   if (ai.providers.configured().length) {
     discoveryLoop = ai.providers.startDiscoveryLoop({
-      intervalMs: ai.config.freeOnly.discoveryIntervalMs,
+      intervalMs: ai.config.modelDiscoveryIntervalMs,
       signal: discoveryAbort.signal,
-      immediate: ai.config.discoverOnStart
+      immediate: false
     });
     if (ai.config.discoverOnStart) {
-      discoveryLoop.initial
+      ai.ensureModelsReady()
         .then(() => {
           const dangling = ai.models.danglingDefaults();
           if (dangling.length) logger.warn("Configured default models are not known to any provider", { refs: dangling });
@@ -95,8 +85,10 @@ async function start() {
         .catch((error) => logger.error("Model discovery crashed", { error: error?.message }));
     }
   }
-  freeModelLoop = ai.freeModels;
-  ai.freeModels.start({ signal: discoveryAbort.signal });
+  if (ai.freeCatalogProviderIds.length) {
+    freeModelLoop = ai.freeCatalog;
+    ai.freeCatalog.start({ signal: discoveryAbort.signal, providerIds: ai.freeCatalogProviderIds });
+  }
 }
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

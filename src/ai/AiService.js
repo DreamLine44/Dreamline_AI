@@ -29,12 +29,13 @@ class ClarificationNeeded extends Error {
 }
 
 export class AiService {
-  constructor({ models, providers, router, executor, usage, logger = { info() {}, warn() {}, error() {}, debug() {} }, now = () => Date.now() }) {
+  constructor({ models, providers, router, executor, usage, ensureModelsReady = async () => {}, logger = { info() {}, warn() {}, error() {}, debug() {} }, now = () => Date.now() }) {
     this.models = models;
     this.providers = providers;
     this.router = router;
     this.executor = executor;
     this.usage = usage;
+    this.ensureModelsReady = ensureModelsReady;
     this.logger = logger;
     this.now = now;
   }
@@ -55,6 +56,7 @@ export class AiService {
     }
 
     const { warnings } = await this.usage.checkLimits(input.userId);
+    await this.ensureModelsReady();
 
     const toolsTokens = estimateToolsTokens(normalized.tools);
     const identityTokens = estimateTokens(identityInstruction("provider:model"));
@@ -187,6 +189,7 @@ export class AiService {
     }
 
     const { warnings } = await this.usage.checkLimits(input.userId);
+    await this.ensureModelsReady();
     const messages = [{ role: "user", content: normalized.prompt }];
     const task = classifyTask({ messages });
     const promptTokens = estimateTokens(normalized.prompt);

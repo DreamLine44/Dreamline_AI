@@ -88,6 +88,7 @@ export class InternetIntelligenceService {
     this.semanticSearchProvider = semanticSearchProvider;
 
     this.websiteExtractionProviders = new Map();
+    this.websiteExtractionCooldowns = new Map();
     for (const provider of websiteExtractionProviders) {
       if (!provider || !PROVIDER_ID.test(provider.id ?? "") || typeof provider.extractWebsite !== "function") {
         throw new TypeError("Website extraction providers must have a valid id and an extractWebsite function.");
@@ -317,35 +318,80 @@ export class InternetIntelligenceService {
     return this.webSearch(query, { ...options, providerId: this.semanticSearchProvider });
   }
 
-  async extractWebsite(url, { signal, providerId = this.defaultWebsiteExtractionProvider } = {}) {
+  async extractWebsite(url, { signal, providerId } = {}) {
     const isPdf = typeof url === "string" && /\.pdf(?:$|[?#])/i.test(url);
-    const jina = this.websiteExtractionProviders.get("jina");
-    const preferredProviderId = isPdf && jina?.configured === true
-      ? "jina"
-      : providerId;
-    let provider = this.websiteExtractionProviders.get(preferredProviderId);
-    if (provider?.configured !== true) {
-      provider = [...this.websiteExtractionProviders.values()].find((candidate) => candidate.configured === true) ?? provider;
+    const explicitProvider = providerId !== undefined;
+    const preferredProviderId = providerId ?? (
+      isPdf && this.websiteExtractionProviders.get("jina")?.configured === true
+        ? "jina"
+        : this.defaultWebsiteExtractionProvider
+    );
+    const preferredProvider = this.websiteExtractionProviders.get(preferredProviderId);
+    if (!preferredProvider) {
+      throw new AppError("The requested website extraction provider is not available.", 400, "WEBSITE_EXTRACTION_PROVIDER_UNAVAILABLE");
     }
-    if (!provider) {
-      throw new AppError("Website extraction is not configured.", 503, "WEBSITE_EXTRACTION_UNAVAILABLE");
+
+    const allProviders = [...this.websiteExtractionProviders.values()];
+    const ordered = [
+      preferredProvider,
+      ...allProviders.filter((candidate) => candidate.id !== preferredProvider.id)
+    ];
+    const configured = explicitProvider
+      ? [preferredProvider].filter((candidate) => candidate.configured === true)
+      : ordered.filter((candidate) => candidate.configured === true);
+    if (!configured.length) {
+      throw new AppError(`${preferredProvider.displayName || preferredProvider.id} is not configured.`, 503, "WEBSITE_EXTRACTION_UNAVAILABLE");
     }
-    if (provider.configured !== true) {
-      throw new AppError(`${provider.displayName || provider.id} is not configured.`, 503, "WEBSITE_EXTRACTION_UNAVAILABLE");
+
+    const available = configured.filter((candidate) => {
+      const retryAt = this.websiteExtractionCooldowns.get(candidate.id);
+      if (!retryAt) return true;
+      if (retryAt <= this.now()) {
+        this.websiteExtractionCooldowns.delete(candidate.id);
+        return true;
+      }
+      return false;
+    });
+    if (!available.length) {
+      const retryAt = Math.min(...configured.map((candidate) => this.websiteExtractionCooldowns.get(candidate.id) ?? Infinity));
+      throw new AppError("All configured website extraction providers are temporarily unavailable.", 503, "WEBSITE_EXTRACTION_PROVIDERS_COOLDOWN", {
+        retryAt: Number.isFinite(retryAt) ? new Date(retryAt).toISOString() : undefined
+      });
     }
-    const result = await provider.extractWebsite(url, { signal });
-    if (
-      !result ||
-      result.provider !== provider.id ||
-      !result.source ||
-      typeof result.source.url !== "string" ||
-      !isHttpsUrl(result.source.url) ||
-      typeof result.content !== "string" ||
-      !result.content.trim() ||
-      typeof result.extractedAt !== "string"
-    ) {
-      throw new AppError("The website extraction provider returned an invalid response.", 502, "WEBSITE_EXTRACTION_INVALID_RESPONSE");
+
+    let lastError;
+    for (const provider of available) {
+      try {
+        const result = await provider.extractWebsite(url, { signal });
+        if (
+          !result ||
+          result.provider !== provider.id ||
+          !result.source ||
+          typeof result.source.url !== "string" ||
+          !isHttpsUrl(result.source.url) ||
+          typeof result.content !== "string" ||
+          !result.content.trim() ||
+          typeof result.extractedAt !== "string"
+        ) {
+          throw new AppError("The website extraction provider returned an invalid response.", 502, "WEBSITE_EXTRACTION_INVALID_RESPONSE");
+        }
+        this.websiteExtractionCooldowns.delete(provider.id);
+        return result;
+      } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+        const cooldownMs = this.#searchCooldownMs(error);
+        if (explicitProvider || cooldownMs === 0) throw error;
+        this.websiteExtractionCooldowns.set(provider.id, this.now() + cooldownMs);
+        const nextProvider = available[available.indexOf(provider) + 1];
+        this.logger.warn("website_extraction_provider_failed", {
+          providerId: provider.id,
+          errorCode: error?.code ?? "WEBSITE_EXTRACTION_FAILED",
+          cooldownMs,
+          fallbackProviderId: nextProvider?.id
+        });
+        lastError = error;
+      }
     }
-    return result;
+    throw lastError ?? new AppError("No configured website extraction provider could complete the request.", 503, "WEBSITE_EXTRACTION_PROVIDERS_UNAVAILABLE");
   }
 }

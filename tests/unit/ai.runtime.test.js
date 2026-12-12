@@ -22,9 +22,12 @@ const modelsFile = {
   ]
 };
 
-function fakeEverything({ openrouterStatus = 200 } = {}) {
+function fakeEverything({ openrouterStatus = 200, groqModelsStatus = 200 } = {}) {
   return startFakeServer((req, _q, res) => {
-    if (req.path === "/openai/v1/models") return sendJson(res, 200, { data: [{ id: "chat-a", active: true, context_window: 131072 }, { id: "chat-b", active: true, context_window: 8192 }, { id: "retired", active: false, context_window: 4096 }] });
+    if (req.path === "/openai/v1/models") {
+      if (groqModelsStatus !== 200) return sendJson(res, groqModelsStatus, { error: { message: "temporarily unavailable" } });
+      return sendJson(res, 200, { data: [{ id: "chat-a", active: true, context_window: 131072 }, { id: "chat-b", active: true, context_window: 8192 }, { id: "retired", active: false, context_window: 4096 }] });
+    }
     if (req.path === "/openai/v1/chat/completions") return sendJson(res, 200, { id: "g1", choices: [{ message: { content: `groq:${req.body.model}` }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
     if (req.path === "/api/v1/models") {
       if (openrouterStatus !== 200) return sendJson(res, openrouterStatus, { error: { message: "no" } });
@@ -51,13 +54,13 @@ function fakeEverything({ openrouterStatus = 200 } = {}) {
   });
 }
 
-function build(server, extraEnv = {}) {
+function build(server, extraEnv = {}, runtimeOptions = {}) {
   const file = { ...modelsFile, customProviders: [{ id: "ollama", displayName: "Ollama", baseUrl: `${server.url}/local/v1` }] };
   const config = loadAiConfig(
     { GROQ_API_KEY: GROQ_KEY, GROQ_BASE_URL: `${server.url}/openai/v1`, OPENROUTER_API_KEY: OR_KEY, OPENROUTER_BASE_URL: `${server.url}/api/v1`, AI_MODELS_CONFIG_PATH: "/virtual/models.json", FREE_ONLY_MODE: "false", ...extraEnv },
     { readFileSync: () => JSON.stringify(file) }
   );
-  return createAiRuntime({ config });
+  return createAiRuntime({ config, ...runtimeOptions });
 }
 
 test("runtime: providers are registered, only credentialed ones are configured, nothing is verified before discovery", async () => {
@@ -69,6 +72,45 @@ test("runtime: providers are registered, only credentialed ones are configured, 
     assert.equal(rt.models.get("groq:chat-a").status, ModelStatus.UNVERIFIED);
     assert.deepEqual(rt.models.find({ require: [C.TOOL_CALLING] }), [], "nothing is selectable until discovery has verified it");
     assert.equal(server.requests.length, 0, "creating the runtime makes no network calls");
+  } finally {
+    await server.close();
+  }
+});
+
+test("runtime: the first AI request waits for provider model discovery before routing", async () => {
+  const server = await fakeEverything();
+  try {
+    const rt = build(server);
+    const result = await rt.service.generate({
+      messages: [{ role: "user", content: "hello" }],
+      userId: "user-1",
+      requestId: "first-request"
+    });
+
+    assert.equal(result.model.ref, "groq:chat-a");
+    const modelListIndex = server.requests.findIndex((request) => request.path === "/openai/v1/models");
+    const completionIndex = server.requests.findIndex((request) => request.path === "/openai/v1/chat/completions");
+    assert.ok(modelListIndex >= 0);
+    assert.ok(completionIndex > modelListIndex, "discovery finishes before the first completion request");
+  } finally {
+    await server.close();
+  }
+});
+
+test("runtime: failed discovery is not retried on every request but is retried after a short cooldown", async () => {
+  const server = await fakeEverything({ groqModelsStatus: 503 });
+  let now = Date.now();
+  try {
+    const rt = build(server, {}, { clock: { now: () => now } });
+    await rt.ensureModelsReady();
+    assert.equal(server.requests.filter((request) => request.path === "/openai/v1/models").length, 1);
+
+    await rt.ensureModelsReady();
+    assert.equal(server.requests.filter((request) => request.path === "/openai/v1/models").length, 1);
+
+    now += 120_000;
+    await rt.ensureModelsReady();
+    assert.equal(server.requests.filter((request) => request.path === "/openai/v1/models").length, 2);
   } finally {
     await server.close();
   }

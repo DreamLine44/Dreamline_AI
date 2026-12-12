@@ -98,3 +98,26 @@ test("a partial official catalog fails closed instead of replacing a verified ca
   assert.equal(catalog.isFree("gemini", "gemini-4-hydrogen"), false);
   assert.equal(catalog.isFree("cloudflare", "@cf/openai/gpt-oss-120b"), false);
 });
+
+test("catalog retries failed refreshes promptly and stops its timer cleanly", async () => {
+  let calls = 0;
+  const catalog = new FreeModelCatalog({
+    refreshIntervalMs: 20,
+    minFreeModels: { gemini: 0 },
+    fetchImpl: async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response("unavailable", { status: 503 })
+        : new Response("", { status: 200 });
+    }
+  });
+
+  catalog.start({ providerIds: ["gemini"] });
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  catalog.stop();
+  const callsAtStop = calls;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.ok(callsAtStop >= 2, "a failed free-model catalog refresh is retried");
+  assert.equal(calls, callsAtStop, "stopping prevents further scheduled refreshes");
+});

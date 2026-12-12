@@ -56,49 +56,23 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   context is limited to the latest 40 persisted messages.
 - **Account activity tracking**: owner-scoped MongoDB records for plans/projects, user-controlled
   create/edit/status/delete flows, and up to 20 active items included as context per conversation.
-- **Opt-in, intent-aware web research**: users can authorize one turn or enable a persistent
-  per-account browser preference. Deterministic intent/freshness rules trigger web search for
-  current facts or explicit online-source requests, while ordinary chat skips search. Tavily,
-  Exa, and Brave are automatically round-robined when configured; errors and empty results fail
-  over to the next provider. Quota/rate failures cool down for five minutes, auth failures for one
-  hour, and transient failures for 30 seconds. Cooldowns are process-local. Search sends the
-  current message and up to two recent user messages to the provider; a per-account 20/hour limit
-  applies only to messages that actually call a research provider, so ordinary auto-search-eligible
-  chat does not consume quota. Research-off current/explicit search requests receive an in-chat
-  notice. Searches with no usable evidence cannot reach the AI model. Source links are shown only when requested;
-  response metadata records provider and retrieval time, while provider publication dates are
-  treated as unverified. User consent remains explicit; the persistent preference is off by default.
-- **Internet Intelligence foundation (Phase 2)**: authenticated conversation routes call a
-  provider-neutral `webSearch()` interface. Tavily, Exa, and Brave adapters are selected
-  automatically among configured services; API clients may pin one provider, which disables
-  fallback for that request. Provider identity and normalized, deduplicated HTTPS citations are
-  validated before research reaches the AI. Available publication dates are retained as metadata.
-  Search intent detection is deterministic and may miss ambiguous wording. Adapter requests are
-  mocked in tests; no live provider call has been made in the current validation run.
-- **Website extraction**: authenticated `POST /api/v1/research/extract` extracts a single
-  user-selected public HTTPS page with Firecrawl or Jina Reader. PDF URLs prefer Jina; ordinary
-  pages prefer Firecrawl and use Jina when Firecrawl is unconfigured. Markdown is capped at
-  24,000 characters, provider caching is disabled, output metadata is allowlisted, and the source
-  is labeled untrusted.
-  Target hostnames are rejected if DNS resolves to loopback, private, link-local, or reserved IP
-  ranges. Public live extraction was verified once with the configured key; no crawl was run.
-  The endpoint is limited to five requests per account per hour. The conversation API can also
-  explicitly or automatically request a single-page extraction when research is enabled. Extracted
-  content is transient and not stored or sent to the chat model unless the user also opts into
-  research for that turn. `FIRECRAWL_API_KEY` and `JINA_API_KEY` are optional and remain server-side;
-  Jina can run without a key at a lower rate limit. Adapter and route tests use mocked responses.
-  Firecrawl was live-checked previously; Jina Reader has not been live-verified. Multi-page crawl
-  and autonomous deep-research selection are not implemented.
-- **Provider evaluation (Phase 4)**: Exa adds an independent search index and Brave adds
-  independent search plus LLM-context results. Configured search providers are automatically
-  rotated, with cooldown-based fallback; Exa and Brave API keys are optional server-side
-  configuration.
-  Brave results are only used transiently and are not persisted as raw search results; confirm
-  current provider pricing and terms before enabling billing or changing result retention. Its
-  terms include restrictions on result retention/redistribution and AI model improvement, and
-  require customer terms and end-user privacy notices/consent. Parallel was evaluated but not
-  integrated because its search overlaps these providers and its Task API overlaps Tavily Research.
-  Current pricing references and selection rationale are in the README's web research section.
+- **Opt-in web research**: users can authorize one turn or enable the per-account browser
+  preference. Intent/freshness rules skip ordinary stable questions. The production server
+  currently registers keyless DuckDuckGo only; its adapter uses a fallback search interface.
+  Search sends the current message and up to two recent user messages and is limited to 20
+  provider requests per account per hour. Research is off by default; current/explicit search
+  requests receive a notice instead of an unsupported freshness claim. Validated HTTPS citations
+  and retrieval metadata are attached to researched responses.
+- **Research integrations not active in production**: Tavily, Exa, Brave, Firecrawl, and Tavily
+  Deep Research adapters are not instantiated by `src/server.js`. Their environment variables do
+  not activate them. The authenticated task routes therefore report deep research unavailable.
+  Earlier live provider checks in this document refer to prior configurations and do not mean those
+  services are currently connected.
+- **Website extraction**: authenticated `POST /api/v1/research/extract` uses Jina Reader for one
+  user-selected public HTTPS page. Text is capped, marked untrusted, and not passed to chat unless
+  the user separately enables research. DNS checks reject private and reserved destinations. The
+  endpoint is limited to five requests per account per hour. Firecrawl is not registered, and a
+  `JINA_API_KEY` variable is currently not passed to the Jina adapter.
 - **Location (Phase 5)**: browser geolocation remains permission-gated. Chat shares only a fresh,
   timestamped, one-time reading. Nearby supports one-shot readings plus explicit foreground
   `watchPosition` tracking, pauses when the tab is hidden, estimates movement only from reliable
@@ -138,16 +112,10 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   access may still have quotas, availability limits, or changing terms. Wake words,
   Whisper/faster-whisper, Piper/Kokoro, native Android/iOS adapters,
   and background voice execution remain unimplemented or unverified.
-- **Asynchronous deep research (Phase 3)**: authenticated, owner-scoped task endpoints create
-  Tavily Research tasks and retrieve status/results separately from ordinary Search. MongoDB stores
-  idempotency keys, task state, reports, citations and reported credit usage. The API defaults to
-  Tavily `mini`, limits new tasks to three per user per hour, and exposes safe provider failure
-  codes. Choosing `pro` requires an explicit `confirmHighCost: true`; its current dynamic credit
-  range is documented in the README and should be checked against the account before use. An
-  owner-scoped, bounded cursor endpoint lists task summaries; each report is retrieved separately
-  by its task ID. Search results without usable evidence do not reach the model; response source
-  metadata includes provider and retrieval time while publication dates remain provider-reported.
-  Live Tavily task creation/result retrieval has not been run in this environment.
+- **Asynchronous deep research (Phase 3)**: authenticated owner-scoped task endpoints and storage
+  exist, but no deep-research provider is registered by the production server. Requests return
+  `DEEP_RESEARCH_UNAVAILABLE`; this feature must not be described as active until a provider is
+  deliberately integrated and its usage/billing safeguards are reviewed.
 - **Browser chat MVP**: same-origin sign-up/sign-in, authenticated chat shell, recent conversation
   list, new conversation on first message, and incremental SSE rendering.
 
@@ -158,8 +126,9 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - Live provider discovery passed for Groq, Gemini, and OpenRouter.
 - A tiny Groq generation and stream both passed. OpenRouter generation was rate-limited with HTTP
   429, so it remains provider-dependent.
-- Live basic Tavily search and live single-page Firecrawl extraction passed against
-  `example.com`/official website queries.
+- Historical live Tavily and Firecrawl checks were recorded for earlier configurations. Those
+  adapters are not registered in the current production server and the historical checks do not
+  validate current runtime availability.
 - Mutation check (Batch 3): 21 deliberate defects across executor, health, router, verification,
   limits, context fitting, error mapping and accounting. 18 were caught at once. The 3 survivors
   were examined: one was dead code (removed), one exposed a real weakness (context trimming only
@@ -206,12 +175,9 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - **Live provider verification**: selected smoke checks were run previously with configured keys.
   Groq generation/stream passed; OpenRouter was HTTP 429-limited. Jina Reader has not been live-
   verified; current changes were validated with mocked provider responses only.
-- **Live web research verification**: Tavily Search and Firecrawl extraction each passed one basic
-  live request previously. Jina Reader and end-to-end chat/Deep Research flows have not been
-  live-verified in this continuation; run them only after reviewing provider limits and terms.
-- **Live Tavily Deep Research verification**: task lifecycle is verified with mocked provider
-  responses; no live task has been submitted. Tavily documents dynamic costs of 4-110 credits for
-  `mini` and 15-250 credits for `pro`; use the account dashboard to verify current billing/limits.
+- **Current live web research verification**: no live request was made for this update. The runtime
+  uses keyless DuckDuckGo and Jina Reader; their live behavior remains provider/network-dependent.
+  Deep Research is unavailable until an explicitly selected provider is wired and configured.
 
 ## Needs additional testing
 - Node 20 (engines floor) has not been exercised; development and tests ran on Node 22
