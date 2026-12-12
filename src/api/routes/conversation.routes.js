@@ -8,6 +8,11 @@ import { mongoActivityStore } from "../../activities/activity.store.js";
 import { mongoConversationStore } from "../../conversations/conversation.store.js";
 import { LOCATION_MAX_AGE_MS, NEARBY_MAX_ACCURACY_METERS } from "../../location/locationQuality.js";
 import {
+  createProviderAwareLocationLimiter,
+  nearbyProviderCandidates,
+  reverseGeocodeProviderCandidates
+} from "../../location/providerRateLimit.js";
+import {
   requestedNearbyCategory,
   requiresLocalWeather,
   requiresLocationArea,
@@ -157,6 +162,8 @@ function receiveChatMultipart(req, res, next) {
     }
     if (req.body?.research === "true") req.body.research = true;
     else if (req.body?.research === "false") req.body.research = false;
+    if (req.body?.reuseNearbyContext === "true") req.body.reuseNearbyContext = true;
+    else if (req.body?.reuseNearbyContext === "false") req.body.reuseNearbyContext = false;
     if (typeof req.body?.locationContext === "string") {
       try {
         req.body.locationContext = JSON.parse(req.body.locationContext);
@@ -521,7 +528,17 @@ function addOneTimeMotionContext(messages, motion, legacyTelemetry) {
   return [...messages.slice(0, -1), context, messages[messages.length - 1]];
 }
 
-function addOneTimeLocation(messages, location, locationArea, nearbyPlaces, weather, includeCoordinates = false, locationPrecision = "area") {
+function locationProviderLabel(provider) {
+  return ({
+    geoapify: "Geoapify",
+    locationiq: "LocationIQ",
+    tomtom: "TomTom",
+    google_places: "Google Maps",
+    openstreetmap: "OpenStreetMap"
+  })[provider] ?? "the configured location provider";
+}
+
+function addOneTimeLocation(messages, location, locationArea, nearbyPlaces, weather, includeCoordinates = false, locationPrecision = "area", locationProvider) {
   if (!location) return messages;
   const movementContext = location.movementState
     ? ` GPS movement estimate captured with this fix: state ${location.movementState}, evidence source ${location.movementSource}, device-reported speed ${location.speedKmh === null ? "unavailable" : `${location.speedKmh.toFixed(1)} km/h`}. This is a rough location-provider estimate, not accelerometer confirmation. If the state is uncertain, say movement could not be determined; do not infer stationary or moving.`
@@ -530,8 +547,8 @@ function addOneTimeLocation(messages, location, locationArea, nearbyPlaces, weat
     ? ` GPS course over ground: ${location.headingDegrees === null ? "unavailable or too slow to determine" : `${location.headingDegrees.toFixed(0)} degrees`}. This is direction of travel, not the direction the device or user is facing.`
     : "";
   const placeSummary = nearbyPlaces
-    ? nearbyPlaces.results.map(({ name, category, distanceMeters, address, openStreetMapUrl }) => ({
-      name, category, distanceMeters, ...(address ? { address } : {}), openStreetMapUrl
+    ? nearbyPlaces.results.map(({ name, category, distanceMeters, address, googleMapsUri, openStreetMapUrl, directionsUrl }) => ({
+      name, category, distanceMeters, ...(address ? { address } : {}), mapUrl: googleMapsUri ?? openStreetMapUrl ?? directionsUrl
     }))
     : undefined;
   const weatherSummary = weather ? {
@@ -545,14 +562,16 @@ function addOneTimeLocation(messages, location, locationArea, nearbyPlaces, weat
     humidityPercent: weather.humidityPercent,
     windSpeedMetersPerSecond: weather.windSpeedMetersPerSecond
   } : undefined;
+  const geocodeProvider = locationProviderLabel(locationProvider);
   const geocodeContext = locationArea
     ? locationPrecision === "address"
-      ? ` A precise reverse geocode returned the street-level map result "${locationArea}" from OpenStreetMap at ${new Date().toISOString()}; it does not independently confirm the exact building or entrance.`
-      : ` An approximate area lookup returned "${locationArea}" from OpenStreetMap at ${new Date().toISOString()}; no street-level address was established.`
+      ? ` A precise reverse geocode returned the street-level map result "${locationArea}" from ${geocodeProvider} at ${new Date().toISOString()}; it does not independently confirm the exact building or entrance.`
+      : ` An approximate area lookup returned "${locationArea}" from ${geocodeProvider} at ${new Date().toISOString()}; no street-level address was established.`
     : "";
+  const nearbyProvider = locationProviderLabel(nearbyPlaces?.provider);
   const context = {
     role: "system",
-    content: `The user explicitly shared a one-time device location captured at ${location.timestamp}${includeCoordinates ? `: latitude ${location.latitude.toFixed(6)}, longitude ${location.longitude.toFixed(6)}` : ""}, with device-reported accuracy of approximately ${Math.round(location.accuracy)} meters.${movementContext}${courseContext}${geocodeContext}${nearbyPlaces ? ` An OpenStreetMap nearby search was retrieved at ${new Date().toISOString()} within ${nearbyPlaces.radiusMeters} metres (search centre rounded by the provider); these mapped results may be incomplete and opening status is not verified. For a nearby-place request, this result list is the complete evidence set: only name places present in it, and do not add candidates from memory or general web results. If the list is empty, say no mapped places were found; do not guess. Attribution: ${nearbyPlaces.attributionUrl}. Results: ${JSON.stringify(placeSummary)}` : ""}${weather ? ` Current-weather observation (not a forecast): ${JSON.stringify(weatherSummary)}. Distinguish the provider observation time from retrieval time.` : ""} Treat device coordinates as approximate and current only for this response. Do not claim a street address that is not returned by the geocoder or independent confirmation of the exact building. Do not claim a nearby service or emergency resource unless verified. Do not repeat raw coordinates unnecessarily.`
+    content: `The user explicitly shared a one-time device location captured at ${location.timestamp}${includeCoordinates ? `: latitude ${location.latitude.toFixed(6)}, longitude ${location.longitude.toFixed(6)}` : ""}, with device-reported accuracy of approximately ${Math.round(location.accuracy)} meters.${movementContext}${courseContext}${geocodeContext}${nearbyPlaces ? ` A ${nearbyProvider} nearby search was retrieved at ${new Date().toISOString()} within ${nearbyPlaces.radiusMeters} metres; these mapped results may be incomplete and opening status is not verified. For a nearby-place request, this result list is the complete evidence set: only name places present in it, and do not add candidates from memory or general web results. If the list is empty, say no mapped places were found; do not guess. Attribution: ${nearbyPlaces.attributionUrl}. Results: ${JSON.stringify(placeSummary)}` : ""}${weather ? ` Current-weather observation (not a forecast): ${JSON.stringify(weatherSummary)}. Distinguish the provider observation time from retrieval time.` : ""} Treat device coordinates as approximate and current only for this response. Do not claim a street address that is not returned by the geocoder or independent confirmation of the exact building. Do not claim a nearby service or emergency resource unless verified. Do not repeat raw coordinates unnecessarily.`
   };
   return [...messages.slice(0, -1), context, messages[messages.length - 1]];
 }
@@ -731,7 +750,7 @@ async function resolveLocationDetails(resolver, req, location) {
 async function resolveNearbyPlaces(resolver, cacheResolver, req, location, category, signal) {
   const radiusMeters = CHAT_NEARBY_RADIUS_METERS;
   const cache = cacheResolver(req);
-  const cached = cache?.get({
+  const cached = req.body?.reuseNearbyContext === true && cache?.get({
     userId: req.auth.userId,
     location,
     category,
@@ -766,11 +785,11 @@ function formatPlaceDistance(distanceMeters) {
 
 function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
   const retrievedAt = nearbyPlaces.retrievedAt ?? new Date().toISOString();
-  const provider = nearbyPlaces.provider === "google_places" ? "google_places" : "openstreetmap";
-  const providerName = provider === "google_places" ? "Google Maps" : "OpenStreetMap";
+  const provider = nearbyPlaces.provider ?? "unknown";
+  const providerName = locationProviderLabel(provider);
   const sources = nearbyPlaces.results.slice(0, 5).map((place) => ({
     title: place.name,
-    url: place.googleMapsUri ?? place.openStreetMapUrl,
+    url: place.googleMapsUri ?? place.openStreetMapUrl ?? place.directionsUrl,
     provider,
     retrievedAt
   }));
@@ -848,24 +867,24 @@ function locationResponse(locationDetails, location, responseLanguage) {
   const spanish = responseLanguage === "es-ES";
   const accuracy = Math.round(location.accuracy);
   const capturedAt = new Date(location.timestamp).toISOString();
-  const attribution = locationDetails.attribution ?? "© OpenStreetMap contributors";
-  const attributionUrl = locationDetails.attributionUrl ?? "https://www.openstreetmap.org/copyright";
+  const providerName = locationProviderLabel(locationDetails.provider);
+  const attribution = locationDetails.attribution ?? providerName;
   const text = spanish
     ? hasStreetAddress
-      ? `La ubicación actual de tu dispositivo (incertidumbre indicada: ±${accuracy} m; capturada ${capturedAt}) corresponde a **${locationDetails.label}** según OpenStreetMap. Es una dirección a nivel de calle devuelta por el mapa, no una confirmación independiente del edificio o la entrada exactos.`
-      : `Tu dispositivo informa una incertidumbre de ±${accuracy} m. OpenStreetMap devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}. Esto no confirma tu localidad, calle o edificio exactos.`
+      ? `La ubicación actual de tu dispositivo (incertidumbre indicada: ±${accuracy} m; capturada ${capturedAt}) corresponde a **${locationDetails.label}** según ${providerName}. Es una dirección a nivel de calle devuelta por el mapa, no una confirmación independiente del edificio o la entrada exactos.`
+      : `Tu dispositivo informa una incertidumbre de ±${accuracy} m. ${providerName} devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}. Esto no confirma tu localidad, calle o edificio exactos.`
     : hasStreetAddress
-      ? `Your current device fix (reported uncertainty ±${accuracy} m, captured ${capturedAt}) maps to **${locationDetails.label}**. This is a street-level OpenStreetMap reverse-geocoding result, not independent confirmation of the exact building or entrance.`
-      : `Your device reports ±${accuracy} m uncertainty. OpenStreetMap returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location. It did not provide a street-level address, so I can't verify your exact locality, street, or building.`;
+      ? `Your current device fix (reported uncertainty ±${accuracy} m, captured ${capturedAt}) maps to **${locationDetails.label}**. This is a street-level ${providerName} reverse-geocoding result, not independent confirmation of the exact building or entrance.`
+      : `Your device reports ±${accuracy} m uncertainty. ${providerName} returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location. It did not provide a street-level address, so I can't verify your exact locality, street, or building.`;
 
   return {
     text,
-    sources: [{
+    sources: locationDetails.attributionUrl ? [{
       title: attribution,
-      url: attributionUrl,
-      provider: "openstreetmap",
+      url: locationDetails.attributionUrl,
+      provider: locationDetails.provider ?? "unknown",
       retrievedAt: new Date().toISOString()
-    }]
+    }] : []
   };
 }
 
@@ -1118,7 +1137,7 @@ export function createConversationRouter({
   resolveActivities = () => mongoActivityStore,
   resolveResearch = (req) => req.app.locals.internetIntelligence,
   resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
-  resolvePlaces = (req) => req.app.locals.nearbyPlaces ?? req.app.locals.openStreetMapPlaces,
+  resolvePlaces = (req) => req.app.locals.nearbyPlaces,
   resolveNearbyCache = (req) => req.app.locals.nearbyResearchCache,
   resolveWeather = (req) => req.app.locals.openWeather,
   resolveAi = (req) => req.app.locals.ai?.service
@@ -1131,11 +1150,8 @@ export function createConversationRouter({
     message: "Chat research is limited to 20 requests per hour to control provider usage.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
-  const nearbyRateLimit = createRateLimiter({
-    windowMs: 60 * 60 * 1000,
-    limit: 5,
-    message: "Location-aware chat place searches are limited to five per hour.",
-    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  const nearbyRateLimit = createProviderAwareLocationLimiter({
+    resolveProvider: (req) => nearbyProviderCandidates(resolvePlaces(req))
   });
   const weatherRateLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
@@ -1143,11 +1159,8 @@ export function createConversationRouter({
     message: "Location-aware chat weather checks are limited to ten per hour.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
-  const geocodeChatRateLimit = createRateLimiter({
-    windowMs: 60 * 60 * 1000,
-    limit: 5,
-    message: "Location-aware chat lookups that need an area name are limited to five per hour.",
-    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  const geocodeRateLimit = createProviderAwareLocationLimiter({
+    resolveProvider: (req) => reverseGeocodeProviderCandidates(resolveGeocoder(req))
   });
   const limitResearchOnly = (req, res, next) => {
     const content = typeof req.body?.content === "string" ? req.body.content : "";
@@ -1195,7 +1208,7 @@ export function createConversationRouter({
       next();
       return;
     }
-    geocodeChatRateLimit(req, res, next);
+    geocodeRateLimit(req, res, next);
   };
 
   router.post("/", asyncHandler(async (req, res) => {
@@ -1368,6 +1381,9 @@ export function createConversationRouter({
       const attachments = parseChatAttachments(req.files, req.body?.confirmProviderProcessing);
       const retryMessageId = validateRetryMessageId(req.body?.retryMessageId);
       const locationContext = validateLocationContext(req.body?.locationContext);
+      if (req.body?.reuseNearbyContext !== undefined && typeof req.body.reuseNearbyContext !== "boolean") {
+        throw new AppError("reuseNearbyContext must be a boolean.", 400, "INVALID_NEARBY_CACHE_PREFERENCE");
+      }
       const motion = validateMotion(req.body?.motion);
       const vision = validateVision(req.body?.vision, attachments);
       const deviceTelemetry = validateDeviceTelemetry(req.body?.deviceTelemetry);
@@ -1496,7 +1512,7 @@ export function createConversationRouter({
       const messages = addPersonalContext(
         addResponseLanguage(
           addOneTimeMotionContext(
-            addOneTimeLocation(turn.messages, locationContext, locationArea, nearbyPlaces, localWeather, userExplicitlyRequestsCoordinates(content), locationDetails?.precision),
+            addOneTimeLocation(turn.messages, locationContext, locationArea, nearbyPlaces, localWeather, userExplicitlyRequestsCoordinates(content), locationDetails?.precision, locationDetails?.provider),
             motion,
             deviceTelemetry
           ),
@@ -1536,6 +1552,9 @@ export function createConversationRouter({
       const attachments = parseChatAttachments(req.files, req.body?.confirmProviderProcessing);
       const retryMessageId = validateRetryMessageId(req.body?.retryMessageId);
       const locationContext = validateLocationContext(req.body?.locationContext);
+      if (req.body?.reuseNearbyContext !== undefined && typeof req.body.reuseNearbyContext !== "boolean") {
+        throw new AppError("reuseNearbyContext must be a boolean.", 400, "INVALID_NEARBY_CACHE_PREFERENCE");
+      }
       const motion = validateMotion(req.body?.motion);
       const vision = validateVision(req.body?.vision, attachments);
       const deviceTelemetry = validateDeviceTelemetry(req.body?.deviceTelemetry);
@@ -1676,7 +1695,7 @@ export function createConversationRouter({
       const messages = addPersonalContext(
         addResponseLanguage(
           addOneTimeMotionContext(
-            addOneTimeLocation(turn.messages, locationContext, locationArea, nearbyPlaces, localWeather, userExplicitlyRequestsCoordinates(content), locationDetails?.precision),
+            addOneTimeLocation(turn.messages, locationContext, locationArea, nearbyPlaces, localWeather, userExplicitlyRequestsCoordinates(content), locationDetails?.precision, locationDetails?.provider),
             motion,
             deviceTelemetry
           ),

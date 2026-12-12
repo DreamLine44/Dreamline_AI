@@ -77,6 +77,33 @@ test("Google Places is disabled by default and requires an explicit enabled flag
   assert.match(loadEnv({ GOOGLE_PLACES_ENABLED: "yes" }).err, /GOOGLE_PLACES_ENABLED must be true or false/);
 });
 
+test("location provider keys are optional and provider URLs and budgets are validated", () => {
+  const defaults = JSON.parse(loadEnv({}).out);
+  assert.equal(defaults.geoapifyApiKey, "");
+  assert.equal(defaults.geoapifyBaseUrl, "https://api.geoapify.com");
+  assert.equal(defaults.locationIqBaseUrl, "https://us1.locationiq.com");
+  assert.equal(defaults.locationIqNearbyEnabled, false);
+  assert.equal(defaults.tomtomBaseUrl, "https://api.tomtom.com");
+  assert.equal(defaults.locationTimeoutMs, 5000);
+  assert.equal(defaults.locationCacheTtlSeconds, 60);
+  assert.equal(defaults.defaultNearbyRadiusMeters, 1000);
+
+  const configured = loadEnv({
+    GEOAPIFY_API_KEY: "geo-test-key",
+    LOCATIONIQ_API_KEY: "locationiq-test-key",
+    TOMTOM_API_KEY: "tomtom-test-key"
+  });
+  assert.equal(configured.ok, true, configured.err);
+  assert.equal(JSON.parse(configured.out).geoapifyApiKey, "geo-test-key");
+  assert.equal(JSON.parse(configured.out).tomtomApiKey, "tomtom-test-key");
+
+  assert.match(loadEnv({ LOCATIONIQ_NEARBY_ENABLED: "true" }).err, /LOCATIONIQ_API_KEY is required/);
+  assert.match(loadEnv({ GEOAPIFY_BASE_URL: "http://api.geoapify.com" }).err, /GEOAPIFY_BASE_URL must use HTTPS/);
+  assert.match(loadEnv({ TOMTOM_BASE_URL: "https://example.com" }).err, /TOMTOM_BASE_URL must use HTTPS/);
+  assert.match(loadEnv({ LOCATION_TIMEOUT_MS: "100" }).err, /LOCATION_TIMEOUT_MS must be between/);
+  assert.match(loadEnv({ DEFAULT_NEARBY_RADIUS_METERS: "1500" }).err, /must be one of/);
+});
+
 test("Firecrawl key is optional and loaded from the server environment", () => {
   const result = loadEnv({ FIRECRAWL_API_KEY: "firecrawl-test-key" });
   assert.equal(result.ok, true, result.err);

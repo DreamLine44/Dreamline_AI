@@ -1,9 +1,7 @@
 import { OpenWeatherService } from "./openWeather.js";
 import { OpenMeteoService } from "./openMeteo.js";
-import { OpenStreetMapPlacesService } from "./openStreetMapPlaces.js";
-import { GooglePlacesNearbyService } from "./googlePlacesNearby.js";
+import { PlacesEngine } from "./placesEngine.js";
 import { FallbackWeatherService } from "./FallbackWeatherService.js";
-import { FallbackNearbyPlacesService } from "./FallbackNearbyPlacesService.js";
 
 export function createLocationServices({ config, logger }) {
   const openMeteo = new OpenMeteoService();
@@ -15,18 +13,17 @@ export function createLocationServices({ config, logger }) {
     logger
   });
 
-  const openStreetMap = new OpenStreetMapPlacesService();
-  const googlePlaces = new GooglePlacesNearbyService({ apiKey: config.googlePlacesApiKey });
-  const useGooglePlaces = config.googlePlacesEnabled && googlePlaces.configured;
-  const nearby = new FallbackNearbyPlacesService({
-    primary: useGooglePlaces ? googlePlaces : openStreetMap,
-    fallback: useGooglePlaces ? openStreetMap : null,
+  const places = new PlacesEngine({
+    config,
+    timeoutMs: config.locationTimeoutMs,
+    cacheTtlSeconds: config.locationCacheTtlSeconds,
+    defaultRadiusMeters: config.defaultNearbyRadiusMeters,
     logger
   });
 
   return {
     weather,
-    nearby,
-    openStreetMap
+    nearby: places,
+    reverseGeocoder: places
   };
 }

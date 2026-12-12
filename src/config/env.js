@@ -35,6 +35,25 @@ function readBoolean(name, fallback = false) {
   throw new Error(`${name} must be true or false.`);
 }
 
+function readHttpsBaseUrl(name, fallback, allowedHosts) {
+  const raw = readString(name, fallback);
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${name} must be a valid HTTPS base URL.`);
+  }
+  if (
+    url.protocol !== "https:" ||
+    !allowedHosts.includes(url.hostname.toLowerCase()) ||
+    url.username || url.password || url.search || url.hash ||
+    (url.pathname !== "/" && url.pathname !== "")
+  ) {
+    throw new Error(`${name} must use HTTPS and one of the approved provider hosts.`);
+  }
+  return url.origin;
+}
+
 function parseOrigins(value, { isProduction }) {
   const origins = value.split(",").map((origin) => origin.trim()).filter(Boolean);
   if (!origins.length) throw new Error("CLIENT_ORIGIN must contain at least one origin.");
@@ -99,6 +118,19 @@ const googlePlacesApiKey = readString("GOOGLE_PLACES_API_KEY");
 if (googlePlacesEnabled && !googlePlacesApiKey) {
   throw new Error("GOOGLE_PLACES_API_KEY is required when GOOGLE_PLACES_ENABLED=true.");
 }
+const geoapifyApiKey = readString("GEOAPIFY_API_KEY");
+const locationIqApiKey = readString("LOCATIONIQ_API_KEY");
+const locationIqNearbyEnabled = readBoolean("LOCATIONIQ_NEARBY_ENABLED");
+if (locationIqNearbyEnabled && !locationIqApiKey) {
+  throw new Error("LOCATIONIQ_API_KEY is required when LOCATIONIQ_NEARBY_ENABLED=true.");
+}
+const tomtomApiKey = readString("TOMTOM_API_KEY");
+const locationTimeoutMs = readInt("LOCATION_TIMEOUT_MS", 5000, { min: 1000, max: 30000 });
+const locationCacheTtlSeconds = readInt("LOCATION_CACHE_TTL_SECONDS", 60, { min: 0, max: 3600 });
+const defaultNearbyRadiusMeters = readInt("DEFAULT_NEARBY_RADIUS_METERS", 1000, { min: 500, max: 5000 });
+if (![500, 1000, 2000, 5000].includes(defaultNearbyRadiusMeters)) {
+  throw new Error("DEFAULT_NEARBY_RADIUS_METERS must be one of 500, 1000, 2000, or 5000.");
+}
 const openWeatherEnabled = readBoolean("OPENWEATHER_ENABLED");
 const openWeatherApiKey = readString("OPENWEATHER_API_KEY");
 if (openWeatherEnabled && !openWeatherApiKey) {
@@ -134,6 +166,16 @@ export const env = Object.freeze({
   openWeatherApiKey,
   googlePlacesEnabled,
   googlePlacesApiKey,
+  geoapifyApiKey,
+  geoapifyBaseUrl: readHttpsBaseUrl("GEOAPIFY_BASE_URL", "https://api.geoapify.com", ["api.geoapify.com"]),
+  locationIqApiKey,
+  locationIqBaseUrl: readHttpsBaseUrl("LOCATIONIQ_BASE_URL", "https://us1.locationiq.com", ["us1.locationiq.com", "eu1.locationiq.com"]),
+  locationIqNearbyEnabled,
+  tomtomApiKey,
+  tomtomBaseUrl: readHttpsBaseUrl("TOMTOM_BASE_URL", "https://api.tomtom.com", ["api.tomtom.com"]),
+  locationTimeoutMs,
+  locationCacheTtlSeconds,
+  defaultNearbyRadiusMeters,
   jwtAccessSecret: jwtSecret,
   jwtAccessExpiresIn,
   bcryptRounds: readInt("BCRYPT_ROUNDS", 12, { min: isProduction ? 10 : 4, max: 15 }),

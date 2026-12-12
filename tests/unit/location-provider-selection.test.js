@@ -3,43 +3,65 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocationServices } from "../../src/location/createLocationServices.js";
 import { FallbackWeatherService } from "../../src/location/FallbackWeatherService.js";
-import { FallbackNearbyPlacesService } from "../../src/location/FallbackNearbyPlacesService.js";
 import { AppError } from "../../src/core/errors/AppError.js";
 
 const logger = { warn() {} };
 
-test("location services use free defaults and select only explicitly enabled nearby providers", () => {
+test("location services select Geoapify, then eligible LocationIQ, TomTom, and optional Google", () => {
   const defaults = createLocationServices({
-    config: { openWeatherEnabled: false, openWeatherApiKey: "", googlePlacesEnabled: false, googlePlacesApiKey: "" },
+    config: { openWeatherEnabled: false, openWeatherApiKey: "" },
     logger
   });
   assert.equal(defaults.weather.provider, "open-meteo");
   assert.equal(defaults.weather.fallbackProvider, null);
-  assert.equal(defaults.nearby.provider, "openstreetmap");
-  assert.equal(defaults.nearby.fallbackProvider, null);
+  assert.equal(defaults.nearby.provider, null);
+  assert.equal(defaults.reverseGeocoder.provider, null);
 
   const configuredButDisabled = createLocationServices({
-    config: { openWeatherEnabled: false, openWeatherApiKey: "", googlePlacesEnabled: false, googlePlacesApiKey: "test-key" },
+    config: {
+      geoapifyApiKey: "",
+      locationIqApiKey: "locationiq-key",
+      locationIqNearbyEnabled: false,
+      tomtomApiKey: "tomtom-key",
+      googlePlacesEnabled: false
+    },
     logger
   });
-  assert.equal(configuredButDisabled.nearby.provider, "openstreetmap");
+  assert.equal(configuredButDisabled.nearby.provider, "tomtom");
   assert.equal(configuredButDisabled.nearby.fallbackProvider, null);
+  assert.equal(configuredButDisabled.reverseGeocoder.reverseProvider, "locationiq");
 
   const weatherKeyWithoutOptIn = createLocationServices({
-    config: { openWeatherEnabled: false, openWeatherApiKey: "test-weather-key", googlePlacesEnabled: false, googlePlacesApiKey: "" },
+    config: {
+      openWeatherEnabled: false,
+      openWeatherApiKey: "test-weather-key",
+      geoapifyApiKey: "geo-key",
+      locationIqApiKey: "locationiq-key",
+      locationIqNearbyEnabled: true,
+      tomtomApiKey: "tomtom-key",
+      googlePlacesEnabled: true,
+      googlePlacesApiKey: "google-key"
+    },
     logger
   });
   assert.equal(weatherKeyWithoutOptIn.weather.provider, "open-meteo");
   assert.equal(weatherKeyWithoutOptIn.weather.fallbackProvider, null);
+  assert.equal(weatherKeyWithoutOptIn.nearby.provider, "geoapify");
+  assert.equal(weatherKeyWithoutOptIn.nearby.fallbackProvider, "locationiq");
+  assert.deepEqual(weatherKeyWithoutOptIn.nearby.providerStatuses.map(({ id, configured }) => [id, configured]), [
+    ["geoapify", true],
+    ["locationiq", true],
+    ["tomtom", true],
+    ["google_places", true]
+  ]);
 
   const optedIn = createLocationServices({
-    config: { openWeatherEnabled: true, openWeatherApiKey: "test-weather-key", googlePlacesEnabled: true, googlePlacesApiKey: "test-places-key" },
+    config: { openWeatherEnabled: true, openWeatherApiKey: "test-weather-key", geoapifyApiKey: "test-geo-key" },
     logger
   });
   assert.equal(optedIn.weather.provider, "openweather");
   assert.equal(optedIn.weather.fallbackProvider, "open-meteo");
-  assert.equal(optedIn.nearby.provider, "google_places");
-  assert.equal(optedIn.nearby.fallbackProvider, "openstreetmap");
+  assert.equal(optedIn.nearby.provider, "geoapify");
 });
 
 test("weather provider failures use the free fallback and identify the actual data source", async () => {
@@ -70,35 +92,7 @@ test("weather provider failures use the free fallback and identify the actual da
   assert.equal(warnings[0][1].errorCode, "WEATHER_RATE_LIMITED");
 });
 
-test("nearby provider failures fall back with result provenance and log the transition", async () => {
-  const warnings = [];
-  const service = new FallbackNearbyPlacesService({
-    primary: {
-      provider: "google_places",
-      async searchNearby() {
-        throw new AppError("quota", 429, "GOOGLE_PLACES_RATE_LIMITED");
-      }
-    },
-    fallback: {
-      provider: "openstreetmap",
-      async searchNearby() {
-        return { provider: "openstreetmap", results: [] };
-      }
-    },
-    logger: { warn: (...args) => warnings.push(args) }
-  });
-
-  assert.deepEqual(await service.searchNearby({ category: "food" }), {
-    provider: "openstreetmap",
-    results: []
-  });
-  assert.equal(service.provider, "google_places");
-  assert.equal(service.fallbackProvider, "openstreetmap");
-  assert.equal(warnings.length, 1);
-  assert.equal(warnings[0][1].errorCode, "GOOGLE_PLACES_RATE_LIMITED");
-});
-
-test("fallbacks do not hide invalid requests or unexpected provider errors", async () => {
+test("weather fallbacks do not hide invalid requests or unexpected provider errors", async () => {
   for (const error of [
     new AppError("invalid input", 400, "INVALID_LOCATION"),
     new AppError("cancelled", 499, "REQUEST_CANCELLED"),
@@ -125,23 +119,6 @@ test("fallbacks do not hide invalid requests or unexpected provider errors", asy
     });
     await assert.rejects(weather.currentWeather({ latitude: 0, longitude: 0 }), (actual) => actual === error);
 
-    const places = new FallbackNearbyPlacesService({
-      primary: {
-        provider: "google_places",
-        async searchNearby() {
-          throw error;
-        }
-      },
-      fallback: {
-        provider: "openstreetmap",
-        async searchNearby() {
-          fallbackCalls++;
-          return {};
-        }
-      },
-      logger
-    });
-    await assert.rejects(places.searchNearby({ category: "food" }), (actual) => actual === error);
     assert.equal(fallbackCalls, 0);
   }
 });

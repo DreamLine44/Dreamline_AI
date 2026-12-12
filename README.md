@@ -186,7 +186,7 @@ the returned changes and run your own tests before using them.
   and limited to five pages per account per hour; uses Jina Reader without an API key
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
   `"precise": true` after separate user consent to send unrounded coordinates for the best
-  provider-supplied address; no provider key required
+  provider-supplied address; uses the configured Geoapify → LocationIQ → TomTom waterfall
 - `POST /api/v1/location/forecast` - return a bounded local forecast using Open-Meteo by default,
   OpenWeather only when `OPENWEATHER_ENABLED=true` and its key is configured; Open-Meteo is the
   fallback
@@ -195,13 +195,13 @@ the returned changes and run your own tests before using them.
   `OPENWEATHER_ENABLED=true` and its key, and Open-Meteo used as fallback
 - `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
-  ±100 m; uses OpenStreetMap Overpass with a category- and bounding-box-filtered Photon fallback
-  when Overpass is unavailable. Set `remember: true` only for the explicit automatic-surroundings
-  option; its generic results are cached per account in process memory for at most 10 minutes.
-  Results are OSM listings and may be incomplete or outdated.
+  ±100 m; tries configured Geoapify, explicitly entitled LocationIQ, TomTom, then optional Google
+  Places. A sparse search at 1 km expands once to 3 km. Set `remember: true` only for the explicit
+  automatic-surroundings option; its generic results are cached per account in process memory for
+  at most 10 minutes. Provider data may be incomplete or outdated.
 - `DELETE /api/v1/location/nearby-context` - clear the signed-in user's temporary surroundings cache
-- `GET /api/v1/location/nearby-provider` - report whether nearby searches use public OpenStreetMap
-  or the explicitly enabled Google Places provider; never returns API key material
+- `GET /api/v1/location/nearby-provider` - report the first configured nearby provider; never
+  returns API key material
 - `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
   never returns API key material
 - `POST /api/v1/research/tasks` - start authenticated Tavily Deep Research (requires a unique
@@ -248,8 +248,9 @@ includes Google Play Services location support; the operating system may combine
 Wi-Fi, cellular, and other permitted signals. DreamLine does not directly control satellites, scan
 Wi-Fi access points, or expose router/device identifiers. Reported accuracy varies and does not
 guarantee a precise street address. The optional Google Maps directions link sends
-selected-place coordinates to Google only if clicked. When Google Places is explicitly enabled,
-nearby searches also send the shared device coordinates to Google. A separate, off-by-default
+selected-place coordinates to Google only if clicked. Nearby searches send shared device coordinates
+to configured providers in sequence until one returns results; optional Google Places receives
+coordinates only if its fallback is reached. A separate, off-by-default
 automatic-surroundings setting sends a fresh fix to the configured nearby provider while tracking
 is active; its bounded result cache stays in server process memory for at most ten minutes and can be
 cleared in the app. Browser location tracking uses `watchPosition` only after
@@ -266,16 +267,14 @@ Weather data is not saved. Keep provider keys server-side and check
 [OpenWeather API documentation](https://openweathermap.org/api/current) and
 [pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
 Reverse geocoding is a separate, authenticated endpoint. Its default area lookup rounds coordinates
-to three decimals (about a 100 m grid) before requesting the public OpenStreetMap Nominatim service.
-A distinct precise
-lookup option sends unrounded coordinates, may return street-level data when present, and is
-disclosed before use; it cannot guarantee an exact address. Both modes require a user action, share
-a five-request-per-account-per-hour limit, and enforce a one-request-per-second application limit
-in each server process. OpenStreetMap attribution is included. This public service is
-capacity-limited, best-effort, and not suitable for high-volume or multi-instance deployment without
-a shared rate limiter or a different provider. Review the
-[Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) before enabling
-the feature for users.
+to three decimals (about a 100 m grid); the separately disclosed precise lookup sends unrounded
+coordinates to configured reverse-geocoding providers in sequence until a street-level result is
+returned; it cannot guarantee an exact address. The backend
+tries Geoapify first, then LocationIQ, then TomTom when configured; it skips missing keys, falls
+through on incomplete precise results and provider failures, and temporarily cools down providers
+that report quota or authentication errors. Each HTTP attempt is limited to five seconds, with a
+twelve-second overall lookup budget. Results are cached in bounded process memory for the configured
+TTL.
 Nearby search is another separate action: select pharmacies, food, groceries, fuel, healthcare,
 hotels and lodging, banks, ATMs, shopping centres, parks, public transport, or post offices, choose
 a radius (500 m to 5 km), then click **Find places**. Searches require an actual browser/device fix
@@ -284,33 +283,79 @@ the same checks for both chat and the Nearby page; it will not substitute IP loc
 practical quality threshold, not a guarantee of exact GPS coordinates. The browser may combine GPS,
 Wi-Fi, or cellular signals, and the app cannot force a more accurate fix.
 
-By default, the server uses public OpenStreetMap Overpass (free, no key); coordinates are sent to
-that provider rounded to five decimal places. Results are normally discarded after the response;
-only the separate opt-in automatic-surroundings setting asks the server to retain a generic results
-snapshot in bounded, per-account process memory for at most ten minutes.
-The query retrieves available matches within the chosen radius, sorts by straight-line distance,
-and returns up to twenty nearest named listings (or fewer when the provider has fewer results).
-Searches are limited to five per account per hour.
-Transient Overpass failures try a secondary public instance and then Photon, with results checked
-against the requested category and radius. These public services are best-effort and coverage may
-be incomplete.
+Nearby search uses configured providers in order: Geoapify, LocationIQ only when
+`LOCATIONIQ_NEARBY_ENABLED=true`, TomTom, then Google Places only when its existing enable flag and
+key are configured. It skips unconfigured providers, validates and normalizes result coordinates,
+deduplicates and sorts by Haversine distance, and returns at most twenty results. If a 500 m or 1 km
+query is empty, the first provider is retried once at 3 km before proceeding through fallbacks.
+Provider results include the actual provider and attribution; empty results mean “no mapped listings
+returned,” not proof that no place exists. Requests are bounded by five-second per-provider timeouts
+and a twelve-second total budget. Successful and empty normalized results are cached in bounded
+server memory for 60 seconds by default. Per-account hourly limits are shared across location and
+chat routes within one server process and use the strictest cap among configured fallback providers.
+They do not coordinate across Railway replicas or protect the provider's shared project quota;
+provider dashboards remain authoritative for global quotas.
+
+The former public Nominatim, Overpass, and Photon HTTP integrations have been removed. Geoapify and
+LocationIQ may themselves use OpenStreetMap-derived data; the removed public endpoints are not
+called directly. The app still requires a genuine device fix (fresh within two minutes and accuracy
+within ±100 m for nearby searches); selecting another map-data provider does not improve the GPS
+measurement itself.
+
+### Configure location provider keys
+
+The empty variables and correct API hosts are in `.env.example`. Copy only the needed values into
+your private local development environment and Railway Variables; never paste keys into chat or
+commit them.
+
+- **Geoapify (recommended first provider):** create a project at
+  [Geoapify MyProjects](https://myprojects.geoapify.com/), then copy the generated API key. Its
+  official page currently lists up to 3,000 free credits/day with no credit card. Add it as
+  `GEOAPIFY_API_KEY`; keep `GEOAPIFY_BASE_URL=https://api.geoapify.com`.
+  [Places API docs](https://apidocs.geoapify.com/docs/places/) ·
+  [Reverse Geocoding docs](https://apidocs.geoapify.com/docs/geocoding/reverse-geocoding/) ·
+  [Pricing](https://www.geoapify.com/pricing/)
+- **LocationIQ (reverse-geocoding fallback):** register at
+  [LocationIQ](https://my.locationiq.com/), then copy an Access Token from its dashboard. Set
+  `LOCATIONIQ_API_KEY`; the default US host is `https://us1.locationiq.com` (EU users may use
+  `https://eu1.locationiq.com`). Its free plan lists 5,000 daily requests for included APIs, but
+  Nearby/POI entitlement is plan-dependent and is **off by default**. Only set
+  `LOCATIONIQ_NEARBY_ENABLED=true` if the account confirms that endpoint is included. Add the
+  required LocationIQ attribution link when showing its results.
+  [Reverse API docs](https://docs.locationiq.com/docs/reverse-geocoding) ·
+  [Pricing](https://locationiq.com/pricing)
+- **TomTom (third provider):** register at [MyTomTom](https://my.tomtom.com/) and copy the key from
+  [API & SDK Keys](https://my.tomtom.com/keys). Set `TOMTOM_API_KEY`; keep
+  `TOMTOM_BASE_URL=https://api.tomtom.com`. Current pricing lists 2,500 monthly Search API requests
+  and 20,000 monthly reverse-geocoding requests for free; these are separate API quotas and may
+  change.
+  [Nearby Search docs](https://docs.tomtom.com/search-api/documentation/search-service/nearby-search) ·
+  [Pricing](https://developer.tomtom.com/pricing) ·
+  [API key steps](https://docs.tomtom.com/platform/documentation/my-tomtom/how-to-get-a-tomtom-api-key)
+
+**Free tiers are quota-limited, not guaranteed unlimited or permanently free.** Confirm current
+usage, terms, any billing setup, and hard quota controls in each provider dashboard. Keep keys on
+the server and configure provider-side restrictions/quotas where available. Geoapify and LocationIQ
+keys are sent to their services in HTTPS query parameters; app logs do not include provider query
+strings. TomTom free usage is monthly, so avoid treating the 10/hour app limit as a safe monthly
+quota for many accounts.
 
 On the Nearby page, **Automatically research surroundings** is off by default and requires
 **Include location in every chat** to be enabled first. While location tracking is active, it requests
 a generic mapped-place search within 5 km no more than once every 15 minutes, and only for a fresh
 device fix accurate to ±100 m or better. Results are shown in the app, expire after 10 minutes, and
 can be reused for a generic nearby chat question when the account and current fix still match.
-Turning the option off or choosing **Forget location & history** clears the temporary server cache.
+Chat reuses that cache only when the automatic-research option is still enabled for the current
+request; with it off, nearby questions perform a fresh provider lookup. Turning the option off or
+choosing **Forget location & history** clears the temporary server cache.
 This is a bounded map lookup, not exhaustive environmental surveillance; Wi-Fi and Bluetooth scans
 remain unavailable.
 
-Google Places (New) is an optional alternative for business listings. It remains disabled unless
-both `GOOGLE_PLACES_ENABLED=true` and `GOOGLE_PLACES_API_KEY` are set in the backend environment.
-When enabled, it is tried first for nearby searches; Google results are sorted nearest-first and
-show Google Maps links/attribution. If a Google request fails, the server logs the provider failure
-and retries that search against OpenStreetMap. Each Google attempt sends the user's device
-coordinates to Google. Check `GET /api/v1/location/providers` to see the configured preference and
-fallback; the response never includes credentials.
+Google Places (New) remains a final, optional fallback only when both `GOOGLE_PLACES_ENABLED=true`
+and `GOOGLE_PLACES_API_KEY` are configured. It is not part of the free-only waterfall and may incur
+charges. Google receives the user's device coordinates when its search is attempted. Check
+`GET /api/v1/location/providers` to see configured providers and their order; the response never
+includes credentials.
 The API requires a Google Cloud project, Places API (New), billing, and may incur charges. Restrict
 the key to Places API and your server, and set project quotas/budget alerts before enabling it.
 Check Google's [current pricing](https://mapsplatform.google.com/pricing/) and
@@ -319,10 +364,10 @@ first. Do not put this key in the frontend. Google listings are displayed live b
 conversation history; after reload, the history shows a notice to run the lookup again. The app does
 not combine Google and OpenStreetMap business data in one result set.
 
-Nearby listings in both providers are ordered by approximate straight-line distance, not road or
-walking distance. Directions open Google Maps; tapping a link sends the selected place to Google.
-Google Maps attribution is shown when its search is enabled. OpenStreetMap attribution is shown
-when that provider is used; its data is available under the
+Nearby listings are ordered by approximate straight-line distance, not road or walking distance.
+Directions open Google Maps; tapping a link sends the selected place coordinates to Google.
+Attribution is shown for the provider that returned the results. Geoapify and LocationIQ listings
+may include OpenStreetMap-derived data, available under the
 [Open Database License](https://www.openstreetmap.org/copyright). Results can be incomplete or
 outdated and do not prove a business is operating or open. Area lookup requires accuracy within
 5 km, precise address lookup requires accuracy within 100 m, and weather/reverse-geocoding requests
@@ -360,9 +405,10 @@ are required.
 native iOS/Android speech frameworks are not implemented or device-tested. Do not treat this web app
 as a background or always-listening assistant.
 Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
-the persistent “Always share location” option is off. Asking “Where am I?” triggers an area-level
-Nominatim lookup; “what places are around me?” and requests for nearby categories use the selected
-nearby provider (five requests per user per hour, within 5 km). Categories include
+the persistent “Always share location” option is off. Asking “Where am I?” triggers a reverse-
+geocoder lookup; “what places are around me?” and requests for nearby categories use the configured
+provider waterfall (within 5 km). Per-account limits use the strictest hourly cap among the
+configured providers and do not replace provider-side quota controls. Categories include
 hospitals, pharmacies, food, groceries, fuel, healthcare, hotels, banks, ATMs, parks, transit, and
 post offices. These location answers are based directly on geocoder/map results and do not call web
 search or the language model to guess place names. Local weather questions use Open-Meteo by
@@ -392,7 +438,7 @@ asking the model to guess. It also does not ask the model to answer when all pro
 usable evidence. Source snippets are transient; extracted page content and snippets are not stored,
 but generated assistant responses and their normalized source links are saved in chat history.
 For local discovery questions, a fresh user-shared device location is required. The server sends
-rounded coordinates to the public Nominatim service to identify an approximate area, then includes
+rounded coordinates to the configured reverse-geocoding provider to identify an approximate area, then includes
 only that area name in the query sent to the selected search provider. Without a shared location,
 the app does not send a location-based query and the assistant is expected to request permission
 instead of substituting IP location.

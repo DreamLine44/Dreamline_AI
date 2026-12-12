@@ -5,7 +5,12 @@ import { asyncHandler } from "../../core/middleware/asyncHandler.js";
 import { createRateLimiter } from "../../core/middleware/rateLimit.js";
 import { clientAbortScope } from "../../core/http/sse.js";
 import { LOCATION_MAX_AGE_MS, NEARBY_MAX_ACCURACY_METERS } from "../../location/locationQuality.js";
-import { nearbyPlaceCategories, nearbyPlaceRadii } from "../../location/openStreetMapPlaces.js";
+import { nearbyPlaceCategories, nearbyPlaceRadii } from "../../location/placesEngine.js";
+import {
+  createProviderAwareLocationLimiter,
+  nearbyProviderCandidates,
+  reverseGeocodeProviderCandidates
+} from "../../location/providerRateLimit.js";
 
 const COORDINATE_KEYS = new Set(["latitude", "longitude"]);
 const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise"]);
@@ -15,7 +20,7 @@ export function createLocationRouter({
   authenticate = requireAuth,
   resolveWeather = (req) => req.app.locals.openWeather,
   resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
-  resolvePlaces = (req) => req.app.locals.nearbyPlaces ?? req.app.locals.openStreetMapPlaces,
+  resolvePlaces = (req) => req.app.locals.nearbyPlaces,
   resolveNearbyCache = (req) => req.app.locals.nearbyResearchCache
 } = {}) {
   const router = Router();
@@ -25,17 +30,11 @@ export function createLocationRouter({
     message: "Local weather checks are limited to 10 per hour to control provider usage.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
-  const placesLimit = createRateLimiter({
-    windowMs: 60 * 60 * 1000,
-    limit: 5,
-    message: "Nearby place searches are limited to 5 per hour to avoid overloading the public map service.",
-    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  const placesLimit = createProviderAwareLocationLimiter({
+    resolveProvider: (req) => nearbyProviderCandidates(resolvePlaces(req))
   });
-  const geocodeLimit = createRateLimiter({
-    windowMs: 60 * 60 * 1000,
-    limit: 5,
-    message: "Location lookups are limited to 5 per hour per account.",
-    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  const geocodeLimit = createProviderAwareLocationLimiter({
+    resolveProvider: (req) => reverseGeocodeProviderCandidates(resolveGeocoder(req))
   });
   const forecastLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
@@ -48,13 +47,14 @@ export function createLocationRouter({
     const service = resolvePlaces(req);
     res.status(200).json({
       success: true,
-      data: { provider: service?.provider ?? "openstreetmap" }
+      data: { provider: service?.provider ?? "unconfigured" }
     });
   });
 
   router.get("/providers", authenticate, (req, res) => {
     const weather = resolveWeather(req);
     const places = resolvePlaces(req);
+    const geocoder = resolveGeocoder(req);
     res.status(200).json({
       success: true,
       data: {
@@ -63,8 +63,13 @@ export function createLocationRouter({
           fallbackProvider: weather?.fallbackProvider ?? null
         },
         nearby: {
-          provider: places?.provider ?? "openstreetmap",
-          fallbackProvider: places?.fallbackProvider ?? null
+          provider: places?.provider ?? "unconfigured",
+          fallbackProvider: places?.fallbackProvider ?? null,
+          providers: places?.providerStatuses ?? []
+        },
+        reverseGeocoding: {
+          provider: geocoder?.reverseProvider ?? null,
+          providers: geocoder?.reverseProviderStatuses ?? []
         }
       }
     });
@@ -176,11 +181,11 @@ export function createLocationRouter({
         latitude: body.latitude,
         longitude: body.longitude,
         category: body.category,
-        radiusMeters: body.radiusMeters ?? 2000,
+        radiusMeters: body.radiusMeters ?? service.defaultRadiusMeters ?? 1000,
         signal: scope.signal
       });
       if (scope.signal.aborted || res.destroyed) return;
-      if (body.remember === true) {
+      if (body.remember === true && result.provider !== "google_places") {
         resolveNearbyCache(req)?.store({ userId: req.auth.userId, location, result });
       }
       res.status(200).json({ success: true, data: result });

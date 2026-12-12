@@ -329,13 +329,48 @@ test("nearby provider status exposes no key material", async () => {
 test("location provider diagnostics expose active and fallback providers without credentials", async () => {
   await withServer({
     weather: { provider: "openweather", fallbackProvider: "open-meteo" },
-    places: { provider: "google_places", fallbackProvider: "openstreetmap", apiKey: "never-return-this-key" }
+    places: {
+      provider: "google_places",
+      fallbackProvider: null,
+      apiKey: "never-return-this-key",
+      providerStatuses: [
+        { id: "geoapify", configured: false },
+        { id: "locationiq", configured: false },
+        { id: "tomtom", configured: false },
+        { id: "google_places", configured: true }
+      ]
+    },
+    geocoder: {
+      reverseProvider: "geoapify",
+      reverseProviderStatuses: [
+        { id: "geoapify", configured: true },
+        { id: "locationiq", configured: true },
+        { id: "tomtom", configured: false }
+      ]
+    }
   }, async ({ baseUrl }) => {
     const response = await fetch(`${baseUrl}/providers`);
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, {
       weather: { provider: "openweather", fallbackProvider: "open-meteo" },
-      nearby: { provider: "google_places", fallbackProvider: "openstreetmap" }
+      nearby: {
+        provider: "google_places",
+        fallbackProvider: null,
+        providers: [
+          { id: "geoapify", configured: false },
+          { id: "locationiq", configured: false },
+          { id: "tomtom", configured: false },
+          { id: "google_places", configured: true }
+        ]
+      },
+      reverseGeocoding: {
+        provider: "geoapify",
+        providers: [
+          { id: "geoapify", configured: true },
+          { id: "locationiq", configured: true },
+          { id: "tomtom", configured: false }
+        ]
+      }
     });
   });
 });

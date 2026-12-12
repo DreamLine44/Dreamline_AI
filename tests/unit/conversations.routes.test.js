@@ -1042,7 +1042,10 @@ test("where-am-I uses reverse geocoding before web search and reports the mapped
       return {
         label: "12 Main Road, Central, Banjul, The Gambia",
         precision: "address",
-        street: "12 Main Road"
+        street: "12 Main Road",
+        provider: "geoapify",
+        attribution: "Powered by Geoapify",
+        attributionUrl: "https://www.geoapify.com/"
       };
     }
   };
@@ -1064,7 +1067,7 @@ test("where-am-I uses reverse geocoding before web search and reports the mapped
     const body = await response.text();
     assert.equal(response.status, 200);
     assert.match(body, /12 Main Road, Central, Banjul, The Gambia/);
-    assert.match(body, /street-level OpenStreetMap reverse-geocoding result/);
+    assert.match(body, /street-level Geoapify reverse-geocoding result/);
     assert.match(body, /not independent confirmation of the exact building or entrance/);
     assert.match(body, /±24 m/);
     assert.doesNotMatch(body, /latitude 13\.454321|longitude -16\.578901/);
@@ -1182,6 +1185,7 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
     async searchNearby({ latitude, longitude, category, radiusMeters }) {
       placeRequest = { latitude, longitude, category, radiusMeters };
       return {
+        provider: "geoapify",
         category: "Hospitals",
         radiusMeters: 5000,
         results: [{
@@ -1189,11 +1193,11 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
           category: "Hospitals",
           distanceMeters: 850,
           coordinates: { latitude: 13.45, longitude: -16.58 },
-          openStreetMapUrl: "https://www.openstreetmap.org/node/1",
+          googleMapsUri: "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58",
           directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
         }],
-        attribution: "© OpenStreetMap contributors",
-        attributionUrl: "https://www.openstreetmap.org/copyright"
+        attribution: "Powered by Geoapify · © OpenStreetMap contributors",
+        attributionUrl: "https://www.geoapify.com/"
       };
     }
   };
@@ -1224,8 +1228,8 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
     assert.equal(aiCalls, 0, "nearby results are returned without asking the model to invent or embellish place names");
     assert.match(body.data.response.text, /Central Hospital/);
     assert.match(body.data.response.text, /850 m away/);
-    assert.match(body.data.response.text, /OpenStreetMap data may be incomplete or outdated/);
-    assert.equal(body.data.response.sources[0].url, "https://www.openstreetmap.org/node/1");
+    assert.match(body.data.response.text, /Geoapify data may be incomplete or outdated/);
+    assert.equal(body.data.response.sources[0].url, "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58");
   });
 });
 
@@ -1290,7 +1294,7 @@ test("generic nearby-place questions use mapped place search instead of general 
   });
 });
 
-test("generic nearby questions reuse fresh server-cached surroundings for that account and location", async () => {
+test("generic nearby chat reuses cached surroundings only while the user has enabled automatic research", async () => {
   const store = new FakeConversationStore();
   const nearbyCache = new NearbyResearchCache();
   const timestamp = new Date().toISOString();
@@ -1318,20 +1322,52 @@ test("generic nearby questions reuse fresh server-cached surroundings for that a
   const places = {
     async searchNearby() {
       searchCalls++;
-      throw new Error("A fresh provider search should not be needed.");
+      return {
+        provider: "openstreetmap",
+        category: "Nearby places",
+        radiusMeters: 5000,
+        retrievedAt: timestamp,
+        results: [{
+          name: "Fresh Map Result",
+          category: "Food",
+          distanceMeters: 180,
+          coordinates: { latitude: 13.45, longitude: -16.58 },
+          openStreetMapUrl: "https://www.openstreetmap.org/node/5",
+          directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
+        }],
+        attribution: "© OpenStreetMap contributors",
+        attributionUrl: "https://www.openstreetmap.org/copyright"
+      };
     }
   };
 
   await withServer({ store, places, nearbyCache }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
-    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+    const conversationPath = `${baseUrl}/${created.data.conversation.id}`;
+    const messagePath = `${conversationPath}/messages`;
+    const streamPath = `${conversationPath}/stream`;
+    const shared = {
       content: "What places are around me?",
       locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
-    });
-    const body = await response.json();
-    assert.equal(response.status, 200);
-    assert.match(body.data.response.text, /Busumbala Market/);
+    };
+
+    const invalidPreference = await post(messagePath, { ...shared, reuseNearbyContext: "true" });
+    const invalidBody = await invalidPreference.json();
+    assert.equal(invalidPreference.status, 400);
+    assert.equal(invalidBody.error.code, "INVALID_NEARBY_CACHE_PREFERENCE");
     assert.equal(searchCalls, 0);
+
+    const withoutConsent = await post(messagePath, { ...shared, reuseNearbyContext: false });
+    const freshBody = await withoutConsent.text();
+    assert.equal(withoutConsent.status, 200);
+    assert.match(freshBody, /Fresh Map Result/);
+    assert.equal(searchCalls, 1);
+
+    const withConsent = await post(streamPath, { ...shared, reuseNearbyContext: true });
+    const cachedBody = await withConsent.text();
+    assert.equal(withConsent.status, 200);
+    assert.match(cachedBody, /Busumbala Market/);
+    assert.equal(searchCalls, 1);
   });
 });
 

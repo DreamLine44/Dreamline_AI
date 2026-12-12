@@ -85,10 +85,12 @@ _Implementation notes reconciled during the provider-wiring audit._
   Wi-Fi scanning and Bluetooth/BLE discovery are not implemented; browser geolocation does not grant
   those capabilities.
   Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
-  100 m grid); a separately disclosed opt-in can send unrounded coordinates to Nominatim for the
-  best available address. Both modes use the public
-  OpenStreetMap Nominatim service, follow its one-request-per-second application policy, and share
-  a five-per-user hourly limit. Location-dependent web research requires the user to share a fresh
+  100 m grid); a separately disclosed opt-in can send unrounded coordinates for the best available
+  address. Configured Geoapify, LocationIQ, and TomTom services are tried in order, with incomplete
+  precise results and provider failures falling through; 401/403/429 provider errors trigger a
+  five-minute in-process cooldown. Requests use a five-second per-provider timeout, twelve-second
+  total budget, and bounded in-memory TTL cache. Location-dependent web research requires the user
+  to share a fresh
   device location and enable research; it reverse-geocodes before searching and uses only the
   resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
   search and returns a deterministic street-level mapped result only when the device reports
@@ -96,25 +98,35 @@ _Implementation notes reconciled during the provider-wiring audit._
   approximate area. The result is not independently verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
-  provider. Generic “what places are nearby/around me?” requests and specific categories use
-  OpenStreetMap by default; Google Places is selected only when
-  `GOOGLE_PLACES_ENABLED=true` and a key is configured, then falls back to OpenStreetMap on
-  provider failure. Provider diagnostics expose the selected and fallback provider without keys.
-  Mapping results are bounded to 5 km, rate-limited to five chat lookups per user per hour, and may be
-  incomplete. Opening status is not verified. Local weather uses keyless Open-Meteo by default.
+  provider. Generic “what places are nearby/around me?” requests and specific categories use the
+  configured Geoapify → explicitly entitled LocationIQ → TomTom → optional Google Places waterfall.
+  Missing provider keys are skipped. Empty results trigger one 1-to-3 km expansion before fallback;
+  results are normalized, deduplicated and sorted by Haversine distance. Results are bounded to
+  5 km, cached for a configurable 60 seconds by default, and rate-limited per account within a
+  server process using the strictest hourly cap among configured waterfall providers; limits are
+  shared across app routes but do not coordinate across replicas. Provider quotas remain the
+  dashboard's responsibility. The public OSM Nominatim,
+  Overpass and Photon endpoints and their adapters have been removed. Geoapify/LocationIQ data may
+  still be derived from OpenStreetMap; provider coverage is not exhaustive and opening status is not
+  verified. Local weather uses keyless Open-Meteo by default.
   An additional, off-by-default surroundings option requires explicit continuous location-sharing
   consent. While tracking is active, it searches generic mapped places within 5 km at most once per
   15 minutes; only fresh fixes at ±100 m or better are sent. The bounded result cache is in process
   memory, per account, expires after 10 minutes, is never written to MongoDB, and is cleared when
   the user turns the option off or forgets location. It may answer a subsequent generic nearby chat
-  question without another map-provider request; category-specific questions still run their own
-  lookup. Public map results remain incomplete and are not an exhaustive account of the area.
+  question without another map-provider request only while automatic research remains enabled for
+  that request; with it off, chat performs a fresh lookup. Category-specific questions still run
+  their own lookup. Public map results remain incomplete and are not an exhaustive account of the
+  area. Nearby cache TTL is one minute by default; the separate, explicitly enabled automatic
+  surroundings cache can retain generic results for up to ten minutes, only while the user setting
+  remains enabled. LocationIQ nearby is disabled unless its account plan confirms the entitlement.
   OpenWeather is selected only when `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` is
   configured; it falls back to Open-Meteo on provider failure. Weather results carry provider
   observation time separately from retrieval time and are limited to ten chat checks per user per
   hour.
   Weather, nearby, and geocoder calls are tested with mocked responses; no live provider call has
-  been made. Public OpenStreetMap services are best-effort and unsuitable for high-volume use.
+  been made. Provider quotas, key permissions, data coverage, and billing controls are not verified
+  against the user's accounts.
 - **Browser voice (web capability only)**: browser speech recognition supports English/Spanish
   dictation, transcript review, and explicitly opted-in auto-send through the same authenticated
   conversation pipeline. On-device recognition is gated on browser `processLocally` and a ready
@@ -132,9 +144,9 @@ _Implementation notes reconciled during the provider-wiring audit._
   list, new conversation on first message, and incremental SSE rendering.
 
 ## Test results
-- Latest full `npm test` run: **515 passed, 0 failed**, including the configured MongoDB integration
-  suites. `npm run check` passed **159/159** files. Frontend typecheck and backend-mode production
-  build passed.
+- Latest full `npm test` run after the Geoapify/LocationIQ/TomTom provider replacement:
+  **511 passed, 0 failed**, including configured MongoDB integration suites. Provider tests use
+  mocked external responses; no live location-provider calls are made.
 - This audit used mocked external provider responses; it made no live AI, search, weather, or
   places requests. Provider credentials, account quotas, and billing status must still be checked
   in each provider's dashboard.

@@ -8,7 +8,6 @@ import { createAiRuntime } from "./ai/index.js";
 import { MongoUsageStore } from "./ai/usage/stores.js";
 import { createInternetIntelligence } from "./research/createInternetIntelligence.js";
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
-import { NominatimReverseGeocodeService } from "./location/nominatimReverseGeocode.js";
 import { createLocationServices } from "./location/createLocationServices.js";
 import { NearbyResearchCache } from "./location/NearbyResearchCache.js";
 
@@ -58,12 +57,14 @@ async function start() {
   if (env.googlePlacesEnabled) {
     logger.warn("Google Places nearby search is enabled and may incur Google Maps Platform charges.");
   }
+  if (!env.geoapifyApiKey && !env.locationIqApiKey && !env.tomtomApiKey && !env.googlePlacesEnabled) {
+    logger.warn("No nearby-places or reverse-geocoding provider keys are configured; those location lookups will return an explicit unavailable response.");
+  }
   if (env.isProduction && env.trustProxy === false) {
     logger.warn("TRUST_PROXY=0 disables forwarded client IPs; verify the trusted proxy hop count for this deployment to keep IP-based rate limits accurate.");
   }
   app.locals.openWeather = locationServices.weather;
-  app.locals.reverseGeocoder = new NominatimReverseGeocodeService();
-  app.locals.openStreetMapPlaces = locationServices.openStreetMap;
+  app.locals.reverseGeocoder = locationServices.reverseGeocoder;
   app.locals.nearbyPlaces = locationServices.nearby;
   app.locals.internetIntelligence = createInternetIntelligence({
     config: env,
