@@ -70,9 +70,34 @@ export class AiService {
       preferences: input.preferences, manualModel: input.manualModel, capabilityPolicy: input.capabilityPolicy
     });
 
+    if (Array.isArray(input.routingPlan?.candidateRefs)) {
+      const priority = new Map(input.routingPlan.candidateRefs.map((ref, index) => [ref, index]));
+      selection.candidates = [...selection.candidates].sort((a, b) => (
+        (priority.get(a.model.ref) ?? Number.MAX_SAFE_INTEGER) -
+        (priority.get(b.model.ref) ?? Number.MAX_SAFE_INTEGER)
+      ));
+    }
+
     if (!selection.candidates.length) throw this.#noCandidates(selection, input.manualModel);
     const fallback = input.manualModel ? input.fallback === true : input.fallback !== false;
     return { normalized, task, selection, fallback, warnings, toolsTokens };
+  }
+
+  async preflight(input, { stream = false } = {}) {
+    try {
+      const plan = await this.#plan(input, { stream });
+      return {
+        candidateRefs: plan.selection.candidates.map(({ model }) => model.ref),
+        task: plan.task,
+        requirements: plan.selection.requirements,
+        fallback: plan.fallback
+      };
+    } catch (error) {
+      if (error instanceof ClarificationNeeded) {
+        return { candidateRefs: [], task: null, requirements: null, fallback: false, clarification: true };
+      }
+      throw error;
+    }
   }
 
   #noCandidates(selection, manual, kind = ModelKind.CHAT) {

@@ -322,6 +322,15 @@ async function startStreamWithVisionOcrFallback(service, input, vision, requestI
   }
 }
 
+async function preflightWithVisionOcrFallback(service, input, vision, options) {
+  try {
+    return await service.preflight(input, options);
+  } catch (error) {
+    if (!canUseVisionOcrFallback(error, vision)) throw error;
+    return service.preflight(visionOcrOnlyInput(input), options);
+  }
+}
+
 function validateLocationContext(value) {
   if (value === undefined) return null;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -719,17 +728,29 @@ async function resolveLocationDetails(resolver, req, location) {
   return result;
 }
 
-async function resolveNearbyPlaces(resolver, req, location, category) {
+async function resolveNearbyPlaces(resolver, cacheResolver, req, location, category, signal) {
+  const radiusMeters = CHAT_NEARBY_RADIUS_METERS;
+  const cache = cacheResolver(req);
+  const cached = cache?.get({
+    userId: req.auth.userId,
+    location,
+    category,
+    radiusMeters
+  });
+  if (cached) return cached;
+
   const service = resolver(req);
   if (typeof service?.searchNearby !== "function") {
     throw new AppError("Nearby place search is not available.", 503, "NEARBY_SEARCH_UNAVAILABLE");
   }
-  return service.searchNearby({
+  const result = await service.searchNearby({
     latitude: location.latitude,
     longitude: location.longitude,
     category,
-    radiusMeters: CHAT_NEARBY_RADIUS_METERS
+    radiusMeters,
+    signal
   });
+  return result;
 }
 
 function nearbyLocationAccuracyNotice(content, location) {
@@ -972,7 +993,7 @@ function startEventStream(res) {
   res.flushHeaders();
 }
 
-function aiInput(req, scope, messages) {
+function aiInput(req, scope, messages, routingPlan) {
   const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
   const input = {
     userId: req.auth.userId,
@@ -984,6 +1005,7 @@ function aiInput(req, scope, messages) {
   for (const field of AI_FIELDS) {
     if (Object.hasOwn(body, field)) input[field] = body[field];
   }
+  if (routingPlan) input.routingPlan = routingPlan;
   return input;
 }
 
@@ -1097,6 +1119,7 @@ export function createConversationRouter({
   resolveResearch = (req) => req.app.locals.internetIntelligence,
   resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
   resolvePlaces = (req) => req.app.locals.nearbyPlaces ?? req.app.locals.openStreetMapPlaces,
+  resolveNearbyCache = (req) => req.app.locals.nearbyResearchCache,
   resolveWeather = (req) => req.app.locals.openWeather,
   resolveAi = (req) => req.app.locals.ai?.service
 } = {}) {
@@ -1391,7 +1414,31 @@ export function createConversationRouter({
         }
         return;
       }
-      const locationDetails = locationContext && (
+      const needsAiResponse = !nearbyCategory && !requiresLocationArea(content);
+      const service = needsAiResponse ? getAiService(req, resolveAi) : null;
+      const activities = needsAiResponse
+        ? await getActivityStore(req, resolveActivities).listActive({ userId: req.auth.userId, limit: 20 })
+        : [];
+      let routingPlan;
+      if (
+        needsAiResponse &&
+        (shouldResearch || (locationContext && requiresLocalWeather(content))) &&
+        typeof service.preflight === "function"
+      ) {
+        const preflightMessages = [...turn.messages];
+        preflightMessages[preflightMessages.length - 1] = {
+          ...preflightMessages.at(-1),
+          content: aiUserContent(content, attachments, vision)
+        };
+        routingPlan = await preflightWithVisionOcrFallback(
+          service,
+          aiInput(req, scope, preflightMessages),
+          vision,
+          { stream: false }
+        );
+      }
+      const canUseProviders = routingPlan?.clarification !== true;
+      const locationDetails = canUseProviders && locationContext && (
         requiresLocationArea(content) || (shouldResearch && researchMode === "search" && needsLocation)
       ) ? await resolveLocationDetails(resolveGeocoder, req, locationContext) : undefined;
       const locationArea = locationDetails?.label;
@@ -1412,7 +1459,7 @@ export function createConversationRouter({
         return;
       }
       const nearbyPlaces = locationContext && nearbyCategory
-        ? await resolveNearbyPlaces(resolvePlaces, req, locationContext, nearbyCategory)
+        ? await resolveNearbyPlaces(resolvePlaces, resolveNearbyCache, req, locationContext, nearbyCategory, scope.signal)
         : undefined;
       if (nearbyPlaces) {
         const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
@@ -1431,10 +1478,10 @@ export function createConversationRouter({
         }
         return;
       }
-      const localWeather = locationContext && requiresLocalWeather(content)
+      const localWeather = canUseProviders && locationContext && requiresLocalWeather(content)
         ? await resolveLocalWeather(resolveWeather, req, locationContext)
         : undefined;
-      const research = shouldResearch
+      const research = canUseProviders && shouldResearch
         ? await performResearch(researchService, {
           mode: researchMode,
           url: extractionUrl,
@@ -1445,8 +1492,6 @@ export function createConversationRouter({
         : null;
       requireResearchSources(research);
       if (scope.signal.aborted || res.destroyed) return;
-      const service = getAiService(req, resolveAi);
-      const activities = await getActivityStore(req, resolveActivities).listActive({ userId: req.auth.userId, limit: 20 });
       turn.messages[turn.messages.length - 1].content = aiUserContent(content, attachments, vision);
       const messages = addPersonalContext(
         addResponseLanguage(
@@ -1461,7 +1506,7 @@ export function createConversationRouter({
         research,
         { hasAttachments: attachments.length > 0, hasVisionMetadata: Boolean(vision) }
       );
-      const result = await generateWithVisionOcrFallback(service, aiInput(req, scope, messages), vision, req.id);
+      const result = await generateWithVisionOcrFallback(service, aiInput(req, scope, messages, routingPlan), vision, req.id);
       if (scope.signal.aborted || res.destroyed) return;
       const sourcedResult = appendResearchSources(result.text, research);
       const savedAssistant = await saveAssistant(store, req, req.params.id, sourcedResult.text, sourcedResult.sources);
@@ -1541,7 +1586,31 @@ export function createConversationRouter({
         }
         return;
       }
-      const locationDetails = locationContext && (
+      const needsAiResponse = !nearbyCategory && !requiresLocationArea(content);
+      const service = needsAiResponse ? getAiService(req, resolveAi) : null;
+      const activities = needsAiResponse
+        ? await getActivityStore(req, resolveActivities).listActive({ userId: req.auth.userId, limit: 20 })
+        : [];
+      let routingPlan;
+      if (
+        needsAiResponse &&
+        (shouldResearch || (locationContext && requiresLocalWeather(content))) &&
+        typeof service.preflight === "function"
+      ) {
+        const preflightMessages = [...turn.messages];
+        preflightMessages[preflightMessages.length - 1] = {
+          ...preflightMessages.at(-1),
+          content: aiUserContent(content, attachments, vision)
+        };
+        routingPlan = await preflightWithVisionOcrFallback(
+          service,
+          aiInput(req, scope, preflightMessages),
+          vision,
+          { stream: true }
+        );
+      }
+      const canUseProviders = routingPlan?.clarification !== true;
+      const locationDetails = canUseProviders && locationContext && (
         requiresLocationArea(content) || (shouldResearch && researchMode === "search" && needsLocation)
       ) ? await resolveLocationDetails(resolveGeocoder, req, locationContext) : undefined;
       const locationArea = locationDetails?.label;
@@ -1566,7 +1635,7 @@ export function createConversationRouter({
         return;
       }
       const nearbyPlaces = locationContext && nearbyCategory
-        ? await resolveNearbyPlaces(resolvePlaces, req, locationContext, nearbyCategory)
+        ? await resolveNearbyPlaces(resolvePlaces, resolveNearbyCache, req, locationContext, nearbyCategory, scope.signal)
         : undefined;
       if (nearbyPlaces) {
         const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
@@ -1589,10 +1658,10 @@ export function createConversationRouter({
         }
         return;
       }
-      const localWeather = locationContext && requiresLocalWeather(content)
+      const localWeather = canUseProviders && locationContext && requiresLocalWeather(content)
         ? await resolveLocalWeather(resolveWeather, req, locationContext)
         : undefined;
-      const research = shouldResearch
+      const research = canUseProviders && shouldResearch
         ? await performResearch(researchService, {
           mode: researchMode,
           url: extractionUrl,
@@ -1603,8 +1672,6 @@ export function createConversationRouter({
         : null;
       requireResearchSources(research);
       if (scope.signal.aborted || res.destroyed) return;
-      const service = getAiService(req, resolveAi);
-      const activities = await getActivityStore(req, resolveActivities).listActive({ userId: req.auth.userId, limit: 20 });
       turn.messages[turn.messages.length - 1].content = aiUserContent(content, attachments, vision);
       const messages = addPersonalContext(
         addResponseLanguage(
@@ -1621,7 +1688,7 @@ export function createConversationRouter({
       );
       const startedStream = await startStreamWithVisionOcrFallback(
         service,
-        aiInput(req, scope, messages),
+        aiInput(req, scope, messages, routingPlan),
         vision,
         req.id
       );

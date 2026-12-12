@@ -119,7 +119,7 @@ export class GooglePlacesNearbyService {
     return Boolean(this.apiKey);
   }
 
-  async searchNearby({ latitude, longitude, category, radiusMeters = 2000 }) {
+  async searchNearby({ latitude, longitude, category, radiusMeters = 2000, signal }) {
     if (!this.configured) {
       throw new AppError("Google Places is disabled or not configured.", 503, "NEARBY_SEARCH_UNAVAILABLE");
     }
@@ -156,6 +156,7 @@ export class GooglePlacesNearbyService {
       },
       fetchImpl: this.fetchImpl,
       timeoutMs: this.timeoutMs,
+      signal,
       providerName: "Google Places",
       mapHttpError(status) {
         if (status === 401 || status === 403) {

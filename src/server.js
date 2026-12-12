@@ -10,6 +10,7 @@ import { createInternetIntelligence } from "./research/createInternetIntelligenc
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
 import { NominatimReverseGeocodeService } from "./location/nominatimReverseGeocode.js";
 import { createLocationServices } from "./location/createLocationServices.js";
+import { NearbyResearchCache } from "./location/NearbyResearchCache.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -50,6 +51,7 @@ async function start() {
   const ai = createAiRuntime({ config: loadAiConfig(process.env, { isProduction: env.isProduction }), logger, usageStore });
   app.locals.ai = ai;
   const locationServices = createLocationServices({ config: env, logger });
+  app.locals.nearbyResearchCache = new NearbyResearchCache();
   if (env.openWeatherEnabled) {
     logger.warn("OpenWeather is explicitly enabled as the preferred weather provider; check account quotas and billing. Open-Meteo is configured as fallback.");
   }

@@ -102,6 +102,13 @@ _Implementation notes reconciled during the provider-wiring audit._
   provider failure. Provider diagnostics expose the selected and fallback provider without keys.
   Mapping results are bounded to 5 km, rate-limited to five chat lookups per user per hour, and may be
   incomplete. Opening status is not verified. Local weather uses keyless Open-Meteo by default.
+  An additional, off-by-default surroundings option requires explicit continuous location-sharing
+  consent. While tracking is active, it searches generic mapped places within 5 km at most once per
+  15 minutes; only fresh fixes at ±100 m or better are sent. The bounded result cache is in process
+  memory, per account, expires after 10 minutes, is never written to MongoDB, and is cleared when
+  the user turns the option off or forgets location. It may answer a subsequent generic nearby chat
+  question without another map-provider request; category-specific questions still run their own
+  lookup. Public map results remain incomplete and are not an exhaustive account of the area.
   OpenWeather is selected only when `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` is
   configured; it falls back to Open-Meteo on provider failure. Weather results carry provider
   observation time separately from retrieval time and are limited to ten chat checks per user per
@@ -125,7 +132,7 @@ _Implementation notes reconciled during the provider-wiring audit._
   list, new conversation on first message, and incremental SSE rendering.
 
 ## Test results
-- Latest full `npm test` run: **508 passed, 0 failed**, including the configured MongoDB integration
+- Latest full `npm test` run: **515 passed, 0 failed**, including the configured MongoDB integration
   suites. `npm run check` passed **159/159** files. Frontend typecheck and backend-mode production
   build passed.
 - This audit used mocked external provider responses; it made no live AI, search, weather, or

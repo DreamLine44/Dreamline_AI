@@ -394,6 +394,30 @@ test("nearby search rejects unsupported categories, coordinates and radii before
   assert.equal(called, false);
 });
 
+test("nearby search cancellation does not fall through to another public endpoint", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let calls = 0;
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async (_url, options) => {
+      calls++;
+      assert.equal(options.signal.aborted, true);
+      throw new Error("cancelled");
+    }
+  });
+
+  await assert.rejects(
+    service.searchNearby({
+      latitude: 13.45,
+      longitude: -16.58,
+      category: "places",
+      signal: controller.signal
+    }),
+    (error) => error.code === "REQUEST_CANCELLED"
+  );
+  assert.equal(calls, 1);
+});
+
 test("expanded nearby categories use bounded fixed filters", async () => {
   let query;
   const service = new OpenStreetMapPlacesService({

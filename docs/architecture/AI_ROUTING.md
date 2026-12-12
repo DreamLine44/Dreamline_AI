@@ -20,6 +20,14 @@ named for each event type (`text`, `tool_call`, `done`). If an error occurs afte
 the stream ends with a safe `error` event; if it occurs before streaming starts, the regular API
 error envelope is returned. The request abort signal is passed to the service on disconnect.
 
+Conversation turns that need separate web research or local weather first run the same candidate
+selection as a preflight. If no suitable model is available, the route stops before calling those
+external data providers. The preflight candidate order is carried into final generation; after
+retrieved context is added, the router revalidates candidates and can remove models that no longer
+fit. Location-only answers and nearby-place lookups use their dedicated deterministic services and
+do not call a language model. Other AI turns are routed by `AiService` before any model provider is
+called.
+
 ## 1. Choosing a model (`ModelRouter`)
 Two separate questions:
 
@@ -180,6 +188,9 @@ Invalid values stop start-up with a precise message.
 - Generic model-generated tool calls are validated and returned, not executed by `AiService`.
   Application-level web research and location/weather/nearby lookups use separate, explicit
   orchestrators; a model cannot use tool-call output to invoke arbitrary integrations.
+- Chat model preflight does not execute arbitrary model-selected tools. Application routes decide
+  from validated user intent which dedicated service may run, then pass evidence to the selected
+  model only when synthesis is needed.
 - Context trimming drops old messages; it does not summarise them.
 
 ## 10. Persistent conversations

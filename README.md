@@ -196,7 +196,10 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
   ±100 m; uses OpenStreetMap Overpass with a category- and bounding-box-filtered Photon fallback
-  when Overpass is unavailable. Results are OSM listings and may be incomplete or outdated.
+  when Overpass is unavailable. Set `remember: true` only for the explicit automatic-surroundings
+  option; its generic results are cached per account in process memory for at most 10 minutes.
+  Results are OSM listings and may be incomplete or outdated.
+- `DELETE /api/v1/location/nearby-context` - clear the signed-in user's temporary surroundings cache
 - `GET /api/v1/location/nearby-provider` - report whether nearby searches use public OpenStreetMap
   or the explicitly enabled Google Places provider; never returns API key material
 - `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
@@ -246,7 +249,10 @@ Wi-Fi, cellular, and other permitted signals. DreamLine does not directly contro
 Wi-Fi access points, or expose router/device identifiers. Reported accuracy varies and does not
 guarantee a precise street address. The optional Google Maps directions link sends
 selected-place coordinates to Google only if clicked. When Google Places is explicitly enabled,
-nearby searches also send the shared device coordinates to Google. Browser location tracking uses `watchPosition` only after
+nearby searches also send the shared device coordinates to Google. A separate, off-by-default
+automatic-surroundings setting sends a fresh fix to the configured nearby provider while tracking
+is active; its bounded result cache stays in server process memory for at most ten minutes and can be
+cleared in the app. Browser location tracking uses `watchPosition` only after
 the user starts it on the Nearby page; it pauses when the tab is hidden and does not run in the
 background. Native location tracking is also subject to OS permission, background limits, and battery
 policy. The recent history is bounded, held in tab memory only, and can be deleted. No raw Wi-Fi
@@ -279,13 +285,24 @@ practical quality threshold, not a guarantee of exact GPS coordinates. The brows
 Wi-Fi, or cellular signals, and the app cannot force a more accurate fix.
 
 By default, the server uses public OpenStreetMap Overpass (free, no key); coordinates are sent to
-that provider rounded to five decimal places, and nearby results are discarded after the response.
+that provider rounded to five decimal places. Results are normally discarded after the response;
+only the separate opt-in automatic-surroundings setting asks the server to retain a generic results
+snapshot in bounded, per-account process memory for at most ten minutes.
 The query retrieves available matches within the chosen radius, sorts by straight-line distance,
 and returns up to twenty nearest named listings (or fewer when the provider has fewer results).
 Searches are limited to five per account per hour.
 Transient Overpass failures try a secondary public instance and then Photon, with results checked
 against the requested category and radius. These public services are best-effort and coverage may
 be incomplete.
+
+On the Nearby page, **Automatically research surroundings** is off by default and requires
+**Include location in every chat** to be enabled first. While location tracking is active, it requests
+a generic mapped-place search within 5 km no more than once every 15 minutes, and only for a fresh
+device fix accurate to ±100 m or better. Results are shown in the app, expire after 10 minutes, and
+can be reused for a generic nearby chat question when the account and current fix still match.
+Turning the option off or choosing **Forget location & history** clears the temporary server cache.
+This is a bounded map lookup, not exhaustive environmental surveillance; Wi-Fi and Bluetooth scans
+remain unavailable.
 
 Google Places (New) is an optional alternative for business listings. It remains disabled unless
 both `GOOGLE_PLACES_ENABLED=true` and `GOOGLE_PLACES_API_KEY` are set in the backend environment.

@@ -329,7 +329,7 @@ export class OpenStreetMapPlacesService {
     this.timeoutMs = timeoutMs;
   }
 
-  async searchPhotonNearby({ definition, origin }) {
+  async searchPhotonNearby({ definition, origin, signal }) {
     const features = [];
     for (const bbox of photonBoundingBoxes(origin)) {
       const searches = definition.label === "Nearby places"
@@ -348,6 +348,9 @@ export class OpenStreetMapPlacesService {
         }
 
         const controller = new AbortController();
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
         const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
         try {
           const response = await this.fetchImpl(url, {
@@ -377,6 +380,9 @@ export class OpenStreetMapPlacesService {
           }
           return payload.features;
         } catch (error) {
+          if (signal?.aborted) {
+            throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
+          }
           if (error?.isOperational) throw error;
           if (controller.signal.aborted) {
             throw new AppError("The nearby places search timed out. Please try again.", 504, "NEARBY_SEARCH_TIMEOUT");
@@ -384,6 +390,7 @@ export class OpenStreetMapPlacesService {
           throw new AppError("OpenStreetMap could not be reached. Please try again.", 502, "NEARBY_SEARCH_PROVIDER_FAILED");
         } finally {
           clearTimeout(timeout);
+          signal?.removeEventListener("abort", abort);
         }
       };
       const results = await mapWithConcurrency(searches, 3, requestSearch);
@@ -401,11 +408,14 @@ export class OpenStreetMapPlacesService {
     };
   }
 
-  async searchNearby({ latitude, longitude, category, radiusMeters = 2000 }) {
+  async searchNearby({ latitude, longitude, category, radiusMeters = 2000, signal }) {
     const { definition, origin, query } = buildQuery({ latitude, longitude, category, radiusMeters });
 
     for (const endpoint of ENDPOINTS) {
       const controller = new AbortController();
+      const abort = () => controller.abort();
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 
       try {
@@ -452,13 +462,18 @@ export class OpenStreetMapPlacesService {
           attributionUrl: "https://www.openstreetmap.org/copyright"
         };
       } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED") {
+          throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
+        }
         if (error?.code === "NEARBY_SEARCH_RATE_LIMITED") throw error;
       } finally {
         clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
       }
     }
 
-    return this.searchPhotonNearby({ definition, origin });
+    if (signal?.aborted) throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
+    return this.searchPhotonNearby({ definition, origin, signal });
   }
 }
 

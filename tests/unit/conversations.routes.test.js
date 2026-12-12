@@ -3,6 +3,8 @@ import express from "express";
 import test from "node:test";
 import { createConversationRouter } from "../../src/api/routes/conversation.routes.js";
 import { createErrorHandler } from "../../src/core/middleware/errorHandler.js";
+import { NearbyResearchCache } from "../../src/location/NearbyResearchCache.js";
+import { AppError } from "../../src/core/errors/AppError.js";
 
 class FakeConversationStore {
   conversations = [];
@@ -140,7 +142,8 @@ async function withServer({
   research,
   geocoder,
   places,
-  weather
+  weather,
+  nearbyCache
 } = {}, run) {
   const app = express();
   app.use(express.json());
@@ -158,6 +161,7 @@ async function withServer({
     resolveResearch: () => research,
     resolveGeocoder: () => geocoder,
     resolvePlaces: () => places,
+    resolveNearbyCache: () => nearbyCache,
     resolveWeather: () => weather,
     resolveAi: () => ai
   }));
@@ -917,7 +921,15 @@ test("local current research uses a reverse-geocoded area without sending raw co
   const toolOrder = [];
   const timestamp = new Date().toISOString();
   const ai = {
-    async *stream() {
+    async preflight(input, options) {
+      toolOrder.push("preflight");
+      assert.equal(options.stream, true);
+      assert.equal(input.messages.at(-1).content, "What is happening around me?");
+      return { candidateRefs: ["planned:model"] };
+    },
+    async *stream(input) {
+      toolOrder.push("generate");
+      assert.deepEqual(input.routingPlan.candidateRefs, ["planned:model"]);
       yield { type: "done", response: { text: "Here is what I found nearby." } };
     }
   };
@@ -950,10 +962,40 @@ test("local current research uses a reverse-geocoded area without sending raw co
 
     assert.equal(response.status, 200);
     assert.deepEqual(geocoded, { latitude: 13.454321, longitude: -16.578901, precise: true });
-    assert.deepEqual(toolOrder, ["geocode", "search"]);
+    assert.deepEqual(toolOrder, ["preflight", "geocode", "search", "generate"]);
     assert.match(receivedQuery, /near Banjul, The Gambia/);
     assert.equal(receivedQuery.includes("13.454321"), false);
     assert.equal(receivedQuery.includes("-16.578901"), false);
+  });
+});
+
+test("chat model preflight failures prevent location and web providers from being called", async () => {
+  const store = new FakeConversationStore();
+  let providerCalls = 0;
+  const ai = {
+    async preflight() {
+      throw new AppError("No suitable model is available.", 503, "NO_SUITABLE_MODEL");
+    }
+  };
+  const research = { async webSearch() { providerCalls++; return { sources: [] }; } };
+  const geocoder = { async reverseGeocode() { providerCalls++; return { label: "Banjul" }; } };
+
+  await withServer({ store, ai, research, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Research the latest information around me.",
+      research: true,
+      researchMode: "search",
+      locationContext: {
+        latitude: 13.454321,
+        longitude: -16.578901,
+        accuracy: 24,
+        timestamp: new Date().toISOString()
+      }
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, "NO_SUITABLE_MODEL");
+    assert.equal(providerCalls, 0);
   });
 });
 
@@ -1137,8 +1179,8 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
     }
   };
   const places = {
-    async searchNearby(input) {
-      placeRequest = input;
+    async searchNearby({ latitude, longitude, category, radiusMeters }) {
+      placeRequest = { latitude, longitude, category, radiusMeters };
       return {
         category: "Hospitals",
         radiusMeters: 5000,
@@ -1193,8 +1235,8 @@ test("generic nearby-place questions use mapped place search instead of general 
   let searchCalls = 0;
   const timestamp = new Date().toISOString();
   const places = {
-    async searchNearby(input) {
-      placeRequest = input;
+    async searchNearby({ latitude, longitude, category, radiusMeters }) {
+      placeRequest = { latitude, longitude, category, radiusMeters };
       return {
         category: "Nearby places",
         radiusMeters: 5000,
@@ -1248,14 +1290,59 @@ test("generic nearby-place questions use mapped place search instead of general 
   });
 });
 
+test("generic nearby questions reuse fresh server-cached surroundings for that account and location", async () => {
+  const store = new FakeConversationStore();
+  const nearbyCache = new NearbyResearchCache();
+  const timestamp = new Date().toISOString();
+  let searchCalls = 0;
+  nearbyCache.store({
+    userId: "user-1",
+    location: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp },
+    result: {
+      provider: "openstreetmap",
+      category: "Nearby places",
+      radiusMeters: 5000,
+      retrievedAt: timestamp,
+      results: [{
+        name: "Busumbala Market",
+        category: "Groceries",
+        distanceMeters: 250,
+        coordinates: { latitude: 13.45, longitude: -16.58 },
+        openStreetMapUrl: "https://www.openstreetmap.org/node/4",
+        directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
+      }],
+      attribution: "© OpenStreetMap contributors",
+      attributionUrl: "https://www.openstreetmap.org/copyright"
+    }
+  });
+  const places = {
+    async searchNearby() {
+      searchCalls++;
+      throw new Error("A fresh provider search should not be needed.");
+    }
+  };
+
+  await withServer({ store, places, nearbyCache }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "What places are around me?",
+      locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
+    });
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /Busumbala Market/);
+    assert.equal(searchCalls, 0);
+  });
+});
+
 test("petrol-station wording with a typo returns only mapped results", async () => {
   const store = new FakeConversationStore();
   let placeRequest;
   let searchCalls = 0;
   const timestamp = new Date().toISOString();
   const places = {
-    async searchNearby(input) {
-      placeRequest = input;
+    async searchNearby({ latitude, longitude, category, radiusMeters }) {
+      placeRequest = { latitude, longitude, category, radiusMeters };
       return {
         category: "Fuel station",
         radiusMeters: 5000,

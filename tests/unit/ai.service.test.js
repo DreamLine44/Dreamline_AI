@@ -37,6 +37,21 @@ test("a simple request is routed, answered, verified and accounted for", async (
   });
 });
 
+test("routing preflight chooses capable model candidates without calling a model and can guide the final fallback order", async () => {
+  await inWorld({}, async ({ service, counts, b }) => {
+    const plan = await service.preflight(hello());
+    assert.equal(plan.candidateRefs[0], "groq:g1");
+    assert.deepEqual(counts, { groq: 0, openrouter: 0, gemini: 0 });
+
+    b.openrouter.chat = ok("planned provider answered");
+    const answer = await service.generate(hello({
+      routingPlan: { candidateRefs: ["openrouter:o1", "groq:g1"] }
+    }));
+    assert.equal(answer.model.ref, "openrouter:o1");
+    assert.deepEqual(counts, { groq: 0, openrouter: 1, gemini: 0 });
+  });
+});
+
 test("the service supplies truthful application and selected-model identity after caller system messages", async () => {
   await inWorld({}, async ({ service, server }) => {
     await service.generate(hello({
