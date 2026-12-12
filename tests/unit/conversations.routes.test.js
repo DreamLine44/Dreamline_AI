@@ -374,7 +374,8 @@ test("message generation stores both messages and only forwards approved AI opti
     assert.equal(received.messages.at(-1).role, "user");
     assert.equal(received.messages.at(-1).content, "Hi");
     assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("balanced recommendation")));
-    assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("1-3 short sentences")));
+    assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("scale detail, examples, headings, and steps")));
+    assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("Honor applicable enabled modes and preferences")));
     assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("Never claim to know the user's current location")));
     assert.ok(received.messages.some((message) => message.role === "system" && message.content.includes("Study plan")));
     assert.equal(received.temperature, 0.2);

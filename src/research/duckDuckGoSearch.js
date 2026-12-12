@@ -138,7 +138,7 @@ export class DuckDuckGoSearchService {
       }
     }
 
-    const candidates = (response?.results ?? [])
+    let candidates = (response?.results ?? [])
       .map((result) => {
         const url = safeResultUrl(result?.url);
         const title = cleanText(result?.title);
@@ -148,7 +148,12 @@ export class DuckDuckGoSearchService {
       .filter(Boolean)
       .slice(0, MAX_RESULTS);
 
-    if (!this.extractWebsite || !candidates.length) {
+    if (!candidates.length) {
+      const fallback = await this.#htmlFallback(query, signal);
+      candidates = fallback.sources;
+    }
+
+    if (!this.extractWebsite) {
       return { query, sources: candidates };
     }
 

@@ -59,3 +59,33 @@ test("DuckDuckGo search falls back to the HTTPS HTML endpoint", async () => {
   assert.equal(result.sources.length, 1);
   assert.equal(result.sources[0].url, "https://example.com/latest");
 });
+
+test("DuckDuckGo search falls back to HTML when its API response has no usable sources", async () => {
+  let htmlRequests = 0;
+  let extractedUrl;
+  const service = new DuckDuckGoSearchService({
+    searchImpl: async () => ({ results: [{ title: "Unsafe result", url: "http://example.com" }] }),
+    extractWebsite: async (url) => {
+      extractedUrl = url;
+      return { content: "Extracted fallback source text" };
+    },
+    fetchImpl: async (url) => {
+      htmlRequests += 1;
+      assert.match(String(url), /^https:\/\/html\.duckduckgo\.com\/html\//);
+      return {
+        ok: true,
+        text: async () => `
+          <div class="result">
+            <a class="result__a" href="https://example.com/backup">Backup result</a>
+            <div class="result__snippet">A usable fallback result.</div>
+          </div>`
+      };
+    }
+  });
+
+  const result = await service.search("test query");
+  assert.equal(htmlRequests, 1);
+  assert.equal(extractedUrl, "https://example.com/backup");
+  assert.equal(result.sources[0].url, "https://example.com/backup");
+  assert.equal(result.sources[0].content, "Extracted fallback source text");
+});

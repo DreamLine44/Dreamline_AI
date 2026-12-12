@@ -54,8 +54,10 @@ test("the service supplies truthful application and selected-model identity afte
     assert.match(sent[1].content, /Do not say you have no name/);
     assert.match(sent[1].content, /Reply in English unless the user explicitly asks for another language/);
     assert.match(sent[1].content, /do not infer a language change from names, location, quoted text, or source material/);
-    assert.match(sent[1].content, /ask one focused clarifying question instead of guessing/);
-    assert.match(sent[1].content, /Keep responses concise, accurate, and easy to scan/);
+    assert.match(sent[1].content, /ask one focused clarifying question/);
+    assert.match(sent[1].content, /Do not dismiss a request as invalid merely because it is unfamiliar/);
+    assert.match(sent[1].content, /Continue honoring applicable enabled modes and preferences until the user turns them off/);
+    assert.match(sent[1].content, /adapt detail, examples, and structure to the request/);
     assert.match(sent[1].content, /groq:g1/);
     assert.match(sent[1].content, /invent another personal name/);
     assert.equal(sent[2].content, "What model are you?");

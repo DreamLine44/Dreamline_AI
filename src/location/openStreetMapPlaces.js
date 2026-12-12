@@ -154,16 +154,19 @@ function photonFeaturesToElements(features, definition) {
     const longitude = coordinates?.[0];
     const latitude = coordinates?.[1];
     const type = { N: "node", W: "way", R: "relation" }[properties?.osm_type];
+    const hasName = typeof properties?.name === "string" && Boolean(properties.name.trim());
+    const isFuelStation = definition.label === "Fuel station"
+      && allowedTags.has(`${properties?.osm_key}:${properties?.osm_value}`);
     if (
       !type
       || !Number.isSafeInteger(properties.osm_id) || properties.osm_id < 1
-      || typeof properties.name !== "string" || !properties.name.trim()
+      || (!hasName && !isFuelStation)
       || !isCoordinate(latitude, longitude)
       || !allowedTags.has(`${properties.osm_key}:${properties.osm_value}`)
     ) continue;
 
     const tags = {
-      name: properties.name,
+      name: hasName ? properties.name : "Unnamed fuel station",
       "addr:street": properties.street,
       "addr:housenumber": properties.housenumber,
       "addr:suburb": properties.district ?? properties.locality,
@@ -228,10 +231,12 @@ function normalizeResults(elements, category, origin) {
   const results = [];
   const seen = new Set();
   for (const element of elements) {
+    const hasName = typeof element?.tags?.name === "string" && Boolean(element.tags.name.trim());
+    const isFuelStation = category === "Fuel station" && element?.tags?.amenity === "fuel";
     if (
       !["node", "way", "relation"].includes(element?.type)
       || !Number.isSafeInteger(element.id) || element.id < 1
-      || typeof element.tags?.name !== "string" || !element.tags.name.trim()
+      || (!hasName && !isFuelStation)
     ) continue;
 
     const coordinates = coordinatesForElement(element);
@@ -249,6 +254,8 @@ function normalizeResults(elements, category, origin) {
     }).toString();
 
     const tags = element.tags;
+    const name = safeTag(tags.name) ?? (isFuelStation ? "Unnamed fuel station" : null);
+    if (!name) continue;
     const resultCategory = category === "Nearby places"
       ? categoryForTags(tags)
       : category;
@@ -261,7 +268,7 @@ function normalizeResults(elements, category, origin) {
     ].filter(Boolean).join(", ");
     const website = safeHttpsUrl(tags.website ?? tags["contact:website"]);
     const result = {
-      name: element.tags.name.trim().slice(0, 120),
+      name: name.slice(0, 120),
       category: resultCategory,
       distanceMeters: distance,
       coordinates,

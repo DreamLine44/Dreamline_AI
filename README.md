@@ -30,6 +30,10 @@ a conversational companion combined with an authorized tool-using assistant.
   it is generated.
 - **Web chat**: sign up or sign in from the browser, then chat immediately; conversations are
   created automatically and previous chats are available in the sidebar.
+- **Browser voice**: speech input/output uses browser and operating-system capabilities. On-device
+  speech recognition is available only in supported browsers with a downloaded language pack;
+  other browser recognition may process audio remotely. Voice responses use the same free-only
+  model routing policy as text chat.
 - **Chat attachments**: attach PNG, JPEG, WEBP, or GIF images and supported text/source files for
   analysis. Image requests require an available vision-capable model. Each send requires
   confirmation before file contents (including embedded image metadata) go to the configured AI
@@ -77,8 +81,8 @@ a conversational companion combined with an authorized tool-using assistant.
 - automated tests (see Tests)
 
 The full product is **not complete yet**. General-purpose memory, agents, autonomous research,
-browser automation, coding sandbox, audio/video features, broader vision workflows, and integrations remain planned. See
-`docs/architecture/IMPLEMENTATION_STATUS.md`.
+browser automation, coding sandbox, broader vision workflows, and integrations remain planned.
+See `docs/architecture/IMPLEMENTATION_STATUS.md` for current capabilities and limitations.
 
 ## Requirements
 
@@ -108,6 +112,11 @@ repetitive, or still looks like a placeholder. Then run:
 ```bash
 npm run dev
 ```
+
+The bundled `ai-models.free-only.json` policy allows free model candidates only. This avoids
+selecting known paid models, but providers' free access can have quotas, availability limits, or
+terms that change; configure only providers whose free access you have confirmed. Browser speech
+recognition is not guaranteed to be on-device unless Settings reports local recognition available.
 
 To build the React frontend, first install its dependencies once with
 `npm --prefix ../Dreamline-AI_Frontend ci`, then run `npm run build:frontend`. The build is written

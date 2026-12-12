@@ -133,10 +133,11 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
   confirmation before location tracking. Browser Speech Synthesis supports available voices,
   rate/pitch/volume, language selection, and optional auto-play. Optional barge-in uses local Web
   Audio volume monitoring while speaking; it is best-effort, not a trained VAD model. Browser
-  recognition may process audio externally; DreamLine does not receive raw audio. Wake words,
-  Whisper/faster-whisper, Piper/Kokoro, raw audio capture, native Android/iOS adapters, and actual
-  device/browser compatibility testing remain unimplemented or unverified. No voice environment
-  variables or paid voice APIs are needed.
+  recognition may process audio externally; DreamLine does not receive raw audio through that
+  legacy path. Voice turns use the same free-only model-routing policy as text chat. Free provider
+  access may still have quotas, availability limits, or changing terms. Wake words,
+  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS adapters,
+  and background voice execution remain unimplemented or unverified.
 - **Asynchronous deep research (Phase 3)**: authenticated, owner-scoped task endpoints create
   Tavily Research tasks and retrieve status/results separately from ordinary Search. MongoDB stores
   idempotency keys, task state, reports, citations and reported credit usage. The API defaults to
@@ -194,7 +195,7 @@ _Last updated after Batch 3 (routing, reliability, usage, central AI service). T
 - Provider quota/headroom awareness beyond 429 errors; active background health probing; health
   state shared between instances; full JSON-schema validation of structured output
 - Autonomous/background research, browser automation, isolated code execution, cloud OCR,
-  audio/video; on-demand image OCR runs on-device in the web client, with an OCR-only chat
+  broader audio/video features; on-demand image OCR runs on-device in the web client, with an OCR-only chat
   fallback when no image-capable provider model is available
 - General-purpose persistent task queue, scheduling, integrations, Socket.IO (Deep Research alone
   stores its provider-backed task state and results)

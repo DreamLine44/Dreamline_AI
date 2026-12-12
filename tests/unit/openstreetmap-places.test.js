@@ -168,6 +168,16 @@ test("nearby fuel search falls back to bounded Photon results when Overpass is u
               osm_key: "amenity",
               osm_value: "fuel"
             }
+          },
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [0.0008, 0] },
+            properties: {
+              osm_type: "N",
+              osm_id: 26,
+              osm_key: "amenity",
+              osm_value: "fuel"
+            }
           }
         ]
       });
@@ -186,11 +196,36 @@ test("nearby fuel search falls back to bounded Photon results when Overpass is u
   const photonUrl = new URL(requestedUrls[2]);
   assert.equal(photonUrl.searchParams.get("q"), "fuel");
   assert.equal(photonUrl.searchParams.get("osm_tag"), "amenity:fuel");
-  assert.deepEqual(result.results.map(({ name }) => name), ["Nearby Fuel", "Farther Fuel"]);
+  assert.deepEqual(result.results.map(({ name }) => name), [
+    "Nearby Fuel",
+    "Unnamed fuel station",
+    "Farther Fuel"
+  ]);
   assert.equal(result.results[0].category, "Fuel station");
   assert.equal(result.results[0].openStreetMapUrl, "https://www.openstreetmap.org/way/23");
   assert.equal(result.results[0].address, "4 Market Road");
   assert.ok(result.results.every(({ distanceMeters }) => distanceMeters <= 1000));
+});
+
+test("fuel searches include mapped unnamed stations with an explicit generic label", async () => {
+  const service = new OpenStreetMapPlacesService({
+    fetchImpl: async () => Response.json({
+      elements: [
+        { type: "node", id: 41, lat: 0.001, lon: 0, tags: { amenity: "fuel" } },
+        { type: "node", id: 42, lat: 0.002, lon: 0, tags: { amenity: "pharmacy" } }
+      ]
+    })
+  });
+
+  const result = await service.searchNearby({
+    latitude: 0,
+    longitude: 0,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+
+  assert.deepEqual(result.results.map(({ name }) => name), ["Unnamed fuel station"]);
+  assert.equal(result.results[0].openStreetMapUrl, "https://www.openstreetmap.org/node/41");
 });
 
 test("generic nearby-place searches include mapped categories and preserve each result type", async () => {
