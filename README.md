@@ -321,8 +321,10 @@ commit them.
   `https://eu1.locationiq.com`). Its published Free plan lists Geocoding APIs and 5,000 daily
   requests, but does not list Nearby/POI access. Accordingly Nearby is **off by default** and the
   key is used for reverse geocoding only. Do not set `LOCATIONIQ_NEARBY_ENABLED=true` unless your
-  account dashboard confirms the endpoint is included in your plan. Add the required LocationIQ
-  attribution link when showing its results.
+  account dashboard confirms the endpoint is included in your plan. The local development setting
+  is explicitly enabled on user request because their account reports Nearby Places access; this
+  does not verify its quota or billing terms. Configure the same flag in Railway to enable it there.
+  Add the required LocationIQ attribution link when showing its results.
   [Reverse API docs](https://docs.locationiq.com/docs/reverse-geocoding) ·
   [Pricing](https://locationiq.com/pricing)
 - **TomTom (third provider):** register at [MyTomTom](https://my.tomtom.com/) and copy the key from

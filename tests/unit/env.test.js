@@ -111,6 +111,13 @@ test("location provider keys are optional and provider URLs and budgets are vali
   assert.equal(JSON.parse(configured.out).tomtomApiKey, "tomtom-test-key");
   assert.equal(JSON.parse(configured.out).locationIqDailyRequestLimit, 2000);
 
+  const locationIqNearbyEnabled = loadEnv({
+    LOCATIONIQ_API_KEY: "locationiq-test-key",
+    LOCATIONIQ_NEARBY_ENABLED: "true"
+  });
+  assert.equal(locationIqNearbyEnabled.ok, true, locationIqNearbyEnabled.err);
+  assert.equal(JSON.parse(locationIqNearbyEnabled.out).locationIqNearbyEnabled, true);
+
   assert.match(loadEnv({ LOCATIONIQ_NEARBY_ENABLED: "true" }).err, /LOCATIONIQ_API_KEY is required/);
   assert.match(loadEnv({ GEOAPIFY_BASE_URL: "http://api.geoapify.com" }).err, /GEOAPIFY_BASE_URL must use HTTPS/);
   assert.match(loadEnv({ TOMTOM_BASE_URL: "https://example.com" }).err, /TOMTOM_BASE_URL must use HTTPS/);

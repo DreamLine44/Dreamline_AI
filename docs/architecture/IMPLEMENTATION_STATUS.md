@@ -108,8 +108,10 @@ _Implementation notes reconciled during the provider-wiring audit._
   replicas using the same database, with conservative daily Geoapify/LocationIQ and monthly TomTom
   caps, plus a shared pace of at most one outbound attempt per provider per second. It counts app
   attempts, not provider credits or use of the same key elsewhere; configure
-  hard account/dashboard limits too. LocationIQ Nearby is excluded from the free waterfall unless
-  its account plan explicitly grants access. The public OSM Nominatim,
+  hard account/dashboard limits too. LocationIQ Nearby joins the waterfall only when
+  `LOCATIONIQ_NEARBY_ENABLED=true` and its key is configured; its general free plan does not
+  establish Nearby/POI entitlement, so account-specific limits and billing must be confirmed. The
+  local development setting is enabled based on user-reported access. The public OSM Nominatim,
   Overpass and Photon endpoints and their adapters have been removed. Geoapify/LocationIQ data may
   still be derived from OpenStreetMap; provider coverage is not exhaustive and opening status is not
   verified. Local weather uses keyless Open-Meteo by default.
@@ -123,7 +125,8 @@ _Implementation notes reconciled during the provider-wiring audit._
   their own lookup. Public map results remain incomplete and are not an exhaustive account of the
   area. Nearby cache TTL is one minute by default; the separate, explicitly enabled automatic
   surroundings cache can retain generic results for up to ten minutes, only while the user setting
-  remains enabled. LocationIQ nearby is disabled unless its account plan confirms the entitlement.
+  remains enabled. LocationIQ nearby is an explicit opt-in and its account-specific entitlement
+  remains the source of truth.
   OpenWeather is selected only when `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` is
   configured; it falls back to Open-Meteo on provider failure. Weather results carry provider
   observation time separately from retrieval time and are limited to ten chat checks per user per
