@@ -402,11 +402,17 @@ export class PlacesEngine {
   }
 
   get provider() {
-    return this.#nearbyProviders("fuel")[0] ?? null;
+    return this.#eligibleNearbyProviders("fuel")[0] ?? null;
   }
 
   get fallbackProvider() {
-    return this.#nearbyProviders("fuel")[1] ?? null;
+    return this.#eligibleNearbyProviders("fuel")[1] ?? null;
+  }
+
+  #eligibleNearbyProviders(category) {
+    return this.#nearbyProviders(category).filter((provider) =>
+      provider !== "tomtom" || this.defaultRadiusMeters > CLOSE_PLACES_RADIUS_METERS
+    );
   }
 
   get reverseProvider() {

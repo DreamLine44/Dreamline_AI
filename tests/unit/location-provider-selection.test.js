@@ -27,7 +27,7 @@ test("location services use explicitly enabled Google for close places before wi
     },
     logger
   });
-  assert.equal(configuredButDisabled.nearby.provider, "tomtom");
+  assert.equal(configuredButDisabled.nearby.provider, null);
   assert.equal(configuredButDisabled.nearby.fallbackProvider, null);
   assert.equal(configuredButDisabled.reverseGeocoder.reverseProvider, "locationiq");
 
