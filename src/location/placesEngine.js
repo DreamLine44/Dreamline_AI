@@ -310,6 +310,7 @@ export class PlacesEngine {
     totalTimeoutMs = 12000,
     cacheTtlSeconds = 60,
     defaultRadiusMeters = 1000,
+    quotaStore,
     now = () => Date.now(),
     logger = { warn() {} },
     googlePlaces
@@ -320,6 +321,7 @@ export class PlacesEngine {
     this.totalTimeoutMs = totalTimeoutMs;
     this.cacheTtlMs = cacheTtlSeconds * 1000;
     this.defaultRadiusMeters = defaultRadiusMeters;
+    this.quotaStore = quotaStore;
     this.now = now;
     this.logger = logger;
     this.googlePlaces = googlePlaces ?? new GooglePlacesNearbyService({
@@ -392,7 +394,12 @@ export class PlacesEngine {
   }
 
   #noteProviderFailure(provider, error) {
-    if ([401, 403, 429].includes(error?.statusCode) ||
+    if (
+      ["LOCATION_PROVIDER_QUOTA_EXHAUSTED", "LOCATION_PROVIDER_RATE_LIMITED"].includes(error?.code)
+      && Number.isFinite(error.cooldownUntil)
+    ) {
+      this.cooldowns.set(provider, error.cooldownUntil);
+    } else if ([401, 403, 429].includes(error?.statusCode) ||
       /AUTH_OR_QUOTA|RATE_LIMITED/.test(error?.code ?? "")) {
       this.cooldowns.set(provider, this.now() + PROVIDER_COOLDOWN_MS);
     }
@@ -422,11 +429,17 @@ export class PlacesEngine {
     while (this.cache.size > 500) this.cache.delete(this.cache.keys().next().value);
   }
 
-  async #fetchJson(provider, url, { headers = {}, signal, deadline = this.now() + this.totalTimeoutMs } = {}) {
+  async #fetchJson(provider, url, {
+    headers = {},
+    signal,
+    operation,
+    deadline = this.now() + this.totalTimeoutMs
+  } = {}) {
     const remainingMs = deadline - this.now();
     if (remainingMs <= 0) {
       throw new AppError("Location providers exceeded the total lookup time budget.", 504, "LOCATION_LOOKUP_TIMEOUT");
     }
+    await this.quotaStore?.consume({ provider, operation });
     return fetchProviderJson({
       url,
       options: { method: "GET", headers: { Accept: "application/json", ...headers } },
@@ -446,7 +459,7 @@ export class PlacesEngine {
     url.searchParams.set("limit", String(MAX_RESULTS));
     url.searchParams.set("lang", "en");
     url.searchParams.set("apiKey", this.config.geoapifyApiKey);
-    const payload = await this.#fetchJson("geoapify", url.href, { signal, deadline });
+    const payload = await this.#fetchJson("geoapify", url.href, { signal, operation: "nearby", deadline });
     return normalizeGeoapifyPlaces(payload, category, { latitude, longitude }, radiusMeters);
   }
 
@@ -462,7 +475,7 @@ export class PlacesEngine {
       radius: String(radiusMeters),
       format: "json"
     }).toString();
-    const payload = await this.#fetchJson("locationiq", url.href, { signal, deadline });
+    const payload = await this.#fetchJson("locationiq", url.href, { signal, operation: "nearby", deadline });
     return normalizeLocationIqPlaces(payload, category, { latitude, longitude }, radiusMeters);
   }
 
@@ -478,8 +491,13 @@ export class PlacesEngine {
       limit: String(MAX_RESULTS),
       language: "en-US"
     }).toString();
-    const payload = await this.#fetchJson("tomtom", url.href, { signal, deadline });
+    const payload = await this.#fetchJson("tomtom", url.href, { signal, operation: "nearby", deadline });
     return normalizeTomTomPlaces(payload, category, { latitude, longitude }, radiusMeters);
+  }
+
+  async #searchGooglePlaces(input) {
+    await this.quotaStore?.consume({ provider: "google_places", operation: "nearby" });
+    return this.googlePlaces.searchNearby(input);
   }
 
   async searchNearby({ latitude, longitude, category, radiusMeters = this.defaultRadiusMeters, signal }) {
@@ -514,13 +532,14 @@ export class PlacesEngine {
           ? [radiusMeters, 3000]
           : [fallbackRadiusMeters];
         for (const candidateRadiusMeters of searchRadii) {
+          fallbackRadiusMeters = Math.max(fallbackRadiusMeters, candidateRadiusMeters);
           const results = provider === "geoapify"
             ? await this.#searchGeoapify({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
             : provider === "locationiq"
               ? await this.#searchLocationIq({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
               : provider === "tomtom"
                 ? await this.#searchTomTom({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
-                : (await this.googlePlaces.searchNearby({ latitude, longitude, category, radiusMeters: candidateRadiusMeters, signal })).results;
+                : (await this.#searchGooglePlaces({ latitude, longitude, category, radiusMeters: candidateRadiusMeters, signal })).results;
           const value = {
             provider,
             category: CATEGORY_LABELS[category],
@@ -547,10 +566,10 @@ export class PlacesEngine {
             return value;
           }
           lastEmpty = value;
-          fallbackRadiusMeters = candidateRadiusMeters;
         }
       } catch (error) {
         if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+        if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
         lastError = error;
         this.#noteProviderFailure(provider, error);
       }
@@ -573,7 +592,9 @@ export class PlacesEngine {
       ...(precise ? { type: "street" } : { type: "city" }),
       apiKey: this.config.geoapifyApiKey
     }).toString();
-    return normalizeGeoapifyLocation(await this.#fetchJson("geoapify", url.href, { signal, deadline }), precise);
+    return normalizeGeoapifyLocation(await this.#fetchJson("geoapify", url.href, {
+      signal, operation: "reverse", deadline
+    }), precise);
   }
 
   async #reverseLocationIq({ latitude, longitude, precise, signal, deadline }) {
@@ -587,7 +608,9 @@ export class PlacesEngine {
       zoom: precise ? "18" : "14",
       "accept-language": "en"
     }).toString();
-    return normalizeLocationIqLocation(await this.#fetchJson("locationiq", url.href, { signal, deadline }), precise);
+    return normalizeLocationIqLocation(await this.#fetchJson("locationiq", url.href, {
+      signal, operation: "reverse", deadline
+    }), precise);
   }
 
   async #reverseTomTom({ latitude, longitude, precise, signal, deadline }) {
@@ -599,7 +622,9 @@ export class PlacesEngine {
       returnSpeedLimit: "false",
       ...(precise ? { radius: "100" } : {})
     }).toString();
-    return normalizeTomTomLocation(await this.#fetchJson("tomtom", url.href, { signal, deadline }), precise);
+    return normalizeTomTomLocation(await this.#fetchJson("tomtom", url.href, {
+      signal, operation: "reverse", deadline
+    }), precise);
   }
 
   async reverseGeocode({ latitude, longitude, precise = false, signal }) {
@@ -642,6 +667,7 @@ export class PlacesEngine {
         return result;
       } catch (error) {
         if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+        if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
         lastError = error;
         this.#noteProviderFailure(provider, error);
       }

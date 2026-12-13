@@ -69,11 +69,19 @@ test("Google Places is disabled by default and requires an explicit enabled flag
   assert.equal(defaults.googlePlacesEnabled, false);
   assert.equal(defaults.googlePlacesApiKey, "google-test-key");
 
-  const enabled = loadEnv({ GOOGLE_PLACES_ENABLED: "true", GOOGLE_PLACES_API_KEY: "google-test-key" });
+  const enabled = loadEnv({
+    GOOGLE_PLACES_ENABLED: "true",
+    GOOGLE_PLACES_API_KEY: "google-test-key",
+    GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT: "100"
+  });
   assert.equal(enabled.ok, true, enabled.err);
   assert.equal(JSON.parse(enabled.out).googlePlacesEnabled, true);
 
   assert.match(loadEnv({ GOOGLE_PLACES_ENABLED: "true" }).err, /GOOGLE_PLACES_API_KEY is required/);
+  assert.match(loadEnv({
+    GOOGLE_PLACES_ENABLED: "true",
+    GOOGLE_PLACES_API_KEY: "google-test-key"
+  }).err, /GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT must be greater than zero/);
   assert.match(loadEnv({ GOOGLE_PLACES_ENABLED: "yes" }).err, /GOOGLE_PLACES_ENABLED must be true or false/);
 });
 
@@ -87,6 +95,11 @@ test("location provider keys are optional and provider URLs and budgets are vali
   assert.equal(defaults.locationTimeoutMs, 5000);
   assert.equal(defaults.locationCacheTtlSeconds, 60);
   assert.equal(defaults.defaultNearbyRadiusMeters, 1000);
+  assert.equal(defaults.geoapifyDailyRequestLimit, 1000);
+  assert.equal(defaults.locationIqDailyRequestLimit, 2000);
+  assert.equal(defaults.tomtomNearbyMonthlyRequestLimit, 1000);
+  assert.equal(defaults.tomtomReverseMonthlyRequestLimit, 8000);
+  assert.equal(defaults.googlePlacesMonthlyRequestLimit, 0);
 
   const configured = loadEnv({
     GEOAPIFY_API_KEY: "geo-test-key",
@@ -96,6 +109,7 @@ test("location provider keys are optional and provider URLs and budgets are vali
   assert.equal(configured.ok, true, configured.err);
   assert.equal(JSON.parse(configured.out).geoapifyApiKey, "geo-test-key");
   assert.equal(JSON.parse(configured.out).tomtomApiKey, "tomtom-test-key");
+  assert.equal(JSON.parse(configured.out).locationIqDailyRequestLimit, 2000);
 
   assert.match(loadEnv({ LOCATIONIQ_NEARBY_ENABLED: "true" }).err, /LOCATIONIQ_API_KEY is required/);
   assert.match(loadEnv({ GEOAPIFY_BASE_URL: "http://api.geoapify.com" }).err, /GEOAPIFY_BASE_URL must use HTTPS/);

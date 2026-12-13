@@ -1,3 +1,4 @@
+import { AppError } from "../core/errors/AppError.js";
 import { createRateLimiter } from "../core/middleware/rateLimit.js";
 
 const HOURLY_LIMITS = Object.freeze({
@@ -51,6 +52,22 @@ export function createProviderAwareLocationLimiter({ resolveProvider }) {
     const provider = candidates
       .filter((candidate) => Object.hasOwn(HOURLY_LIMITS, candidate))
       .sort((first, second) => HOURLY_LIMITS[first] - HOURLY_LIMITS[second])[0] ?? "unconfigured";
+    const sharedQuota = req.app?.locals?.locationProviderQuota;
+    if (typeof sharedQuota?.consumeUserHourly === "function") {
+      sharedQuota.consumeUserHourly({
+        userId: req.auth?.userId ?? req.ip,
+        provider,
+        limit: HOURLY_LIMITS[provider]
+      }).then(() => next(), next);
+      return;
+    }
+    if (process.env.NODE_ENV === "production") {
+      return next(new AppError(
+        "The shared location rate-limit service is unavailable.",
+        503,
+        "LOCATION_QUOTA_STORE_UNAVAILABLE"
+      ));
+    }
     const limiter = providerLimiters.get(provider) ?? providerLimiters.get("unconfigured");
     return limiter(req, res, next);
   };

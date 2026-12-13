@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import express from "express";
 import test from "node:test";
+import { AppError } from "../../src/core/errors/AppError.js";
 import { createProviderAwareLocationLimiter } from "../../src/location/providerRateLimit.js";
 
 test("nearby limits use all fallback providers and are shared across API routes", async () => {
@@ -31,5 +32,45 @@ test("nearby limits use all fallback providers and are shared across API routes"
     assert.equal((await fetch(`${baseUrl}/chat-nearby`)).status, 429);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("location route limits delegate to the shared quota store when wired", async () => {
+  const counts = new Map();
+  const sharedQuota = {
+    async consumeUserHourly({ userId, provider, limit }) {
+      const key = `${userId}:${provider}`;
+      const used = counts.get(key) ?? 0;
+      if (used >= limit) throw new AppError("Hourly location limit reached.", 429, "LOCATION_USER_RATE_LIMITED");
+      counts.set(key, used + 1);
+    }
+  };
+  const apps = [express(), express()];
+  const servers = apps.map((app) => {
+    app.locals.locationProviderQuota = sharedQuota;
+    app.use((req, _res, next) => {
+      req.auth = { userId: "shared-user" };
+      next();
+    });
+    app.get("/", createProviderAwareLocationLimiter({
+      resolveProvider: () => ["geoapify", "tomtom"]
+    }), (_req, res) => res.sendStatus(204));
+    app.use((error, _req, res, _next) => {
+      res.status(error.statusCode ?? 500).json({ code: error.code });
+    });
+    return app.listen(0);
+  });
+
+  try {
+    for (let request = 0; request < 10; request++) {
+      const server = servers[request % servers.length];
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
+      assert.equal(response.status, 204);
+    }
+    const response = await fetch(`http://127.0.0.1:${servers[0].address().port}/`);
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).code, "LOCATION_USER_RATE_LIMITED");
+  } finally {
+    await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
   }
 });

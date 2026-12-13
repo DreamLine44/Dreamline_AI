@@ -125,6 +125,23 @@ if (locationIqNearbyEnabled && !locationIqApiKey) {
   throw new Error("LOCATIONIQ_API_KEY is required when LOCATIONIQ_NEARBY_ENABLED=true.");
 }
 const tomtomApiKey = readString("TOMTOM_API_KEY");
+const geoapifyDailyRequestLimit = readInt("GEOAPIFY_DAILY_REQUEST_LIMIT", 1000, { min: 0, max: 1000000 });
+const locationIqDailyRequestLimit = readInt("LOCATIONIQ_DAILY_REQUEST_LIMIT", 2000, { min: 0, max: 1000000 });
+const tomtomNearbyMonthlyRequestLimit = readInt("TOMTOM_NEARBY_MONTHLY_REQUEST_LIMIT", 1000, { min: 0, max: 1000000 });
+const tomtomReverseMonthlyRequestLimit = readInt("TOMTOM_REVERSE_MONTHLY_REQUEST_LIMIT", 8000, { min: 0, max: 1000000 });
+const googlePlacesMonthlyRequestLimit = readInt("GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT", 0, { min: 0, max: 1000000 });
+if (geoapifyApiKey && !geoapifyDailyRequestLimit) {
+  throw new Error("GEOAPIFY_DAILY_REQUEST_LIMIT must be greater than zero when GEOAPIFY_API_KEY is configured.");
+}
+if (locationIqApiKey && !locationIqDailyRequestLimit) {
+  throw new Error("LOCATIONIQ_DAILY_REQUEST_LIMIT must be greater than zero when LOCATIONIQ_API_KEY is configured.");
+}
+if (tomtomApiKey && (!tomtomNearbyMonthlyRequestLimit || !tomtomReverseMonthlyRequestLimit)) {
+  throw new Error("TomTom monthly request limits must be greater than zero when TOMTOM_API_KEY is configured.");
+}
+if (googlePlacesEnabled && !googlePlacesMonthlyRequestLimit) {
+  throw new Error("GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT must be greater than zero when GOOGLE_PLACES_ENABLED=true.");
+}
 const locationTimeoutMs = readInt("LOCATION_TIMEOUT_MS", 5000, { min: 1000, max: 30000 });
 const locationCacheTtlSeconds = readInt("LOCATION_CACHE_TTL_SECONDS", 60, { min: 0, max: 3600 });
 const defaultNearbyRadiusMeters = readInt("DEFAULT_NEARBY_RADIUS_METERS", 1000, { min: 500, max: 5000 });
@@ -173,6 +190,11 @@ export const env = Object.freeze({
   locationIqNearbyEnabled,
   tomtomApiKey,
   tomtomBaseUrl: readHttpsBaseUrl("TOMTOM_BASE_URL", "https://api.tomtom.com", ["api.tomtom.com"]),
+  geoapifyDailyRequestLimit,
+  locationIqDailyRequestLimit,
+  tomtomNearbyMonthlyRequestLimit,
+  tomtomReverseMonthlyRequestLimit,
+  googlePlacesMonthlyRequestLimit,
   locationTimeoutMs,
   locationCacheTtlSeconds,
   defaultNearbyRadiusMeters,

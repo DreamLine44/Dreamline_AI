@@ -102,10 +102,14 @@ _Implementation notes reconciled during the provider-wiring audit._
   configured Geoapify → explicitly entitled LocationIQ → TomTom → optional Google Places waterfall.
   Missing provider keys are skipped. Empty results trigger one 1-to-3 km expansion before fallback;
   results are normalized, deduplicated and sorted by Haversine distance. Results are bounded to
-  5 km, cached for a configurable 60 seconds by default, and rate-limited per account within a
-  server process using the strictest hourly cap among configured waterfall providers; limits are
-  shared across app routes but do not coordinate across replicas. Provider quotas remain the
-  dashboard's responsibility. The public OSM Nominatim,
+  5 km and cached for a configurable 60 seconds by default. Per-account hourly caps use the
+  strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
+  replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across
+  replicas using the same database, with conservative daily Geoapify/LocationIQ and monthly TomTom
+  caps, plus a shared pace of at most one outbound attempt per provider per second. It counts app
+  attempts, not provider credits or use of the same key elsewhere; configure
+  hard account/dashboard limits too. LocationIQ Nearby is excluded from the free waterfall unless
+  its account plan explicitly grants access. The public OSM Nominatim,
   Overpass and Photon endpoints and their adapters have been removed. Geoapify/LocationIQ data may
   still be derived from OpenStreetMap; provider coverage is not exhaustive and opening status is not
   verified. Local weather uses keyless Open-Meteo by default.
@@ -144,9 +148,11 @@ _Implementation notes reconciled during the provider-wiring audit._
   list, new conversation on first message, and incremental SSE rendering.
 
 ## Test results
-- Latest full `npm test` run after the Geoapify/LocationIQ/TomTom provider replacement:
-  **511 passed, 0 failed**, including configured MongoDB integration suites. Provider tests use
-  mocked external responses; no live location-provider calls are made.
+- Latest full `npm test`: **519 passed, 0 failed**, including configured MongoDB integration suites.
+  The provider quota store uses mocked persistence in focused tests; no live location-provider
+  calls are made.
+- `npm run check`: **162/162** backend source, test, and script files passed syntax checking.
+- `npm run build:frontend`: TypeScript check and Vite backend-mode build passed.
 - This audit used mocked external provider responses; it made no live AI, search, weather, or
   places requests. Provider credentials, account quotas, and billing status must still be checked
   in each provider's dashboard.

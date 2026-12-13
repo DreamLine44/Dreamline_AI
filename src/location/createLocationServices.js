@@ -2,8 +2,9 @@ import { OpenWeatherService } from "./openWeather.js";
 import { OpenMeteoService } from "./openMeteo.js";
 import { PlacesEngine } from "./placesEngine.js";
 import { FallbackWeatherService } from "./FallbackWeatherService.js";
+import { MongoLocationProviderQuota } from "./MongoLocationProviderQuota.js";
 
-export function createLocationServices({ config, logger }) {
+export function createLocationServices({ config, logger, quotaStore }) {
   const openMeteo = new OpenMeteoService();
   const openWeather = new OpenWeatherService({ apiKey: config.openWeatherApiKey });
   const useOpenWeather = config.openWeatherEnabled && openWeather.configured;
@@ -18,6 +19,7 @@ export function createLocationServices({ config, logger }) {
     timeoutMs: config.locationTimeoutMs,
     cacheTtlSeconds: config.locationCacheTtlSeconds,
     defaultRadiusMeters: config.defaultNearbyRadiusMeters,
+    quotaStore: quotaStore ?? new MongoLocationProviderQuota({ config }),
     logger
   });
 

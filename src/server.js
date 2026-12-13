@@ -10,6 +10,7 @@ import { createInternetIntelligence } from "./research/createInternetIntelligenc
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
 import { createLocationServices } from "./location/createLocationServices.js";
 import { NearbyResearchCache } from "./location/NearbyResearchCache.js";
+import { MongoLocationProviderQuota } from "./location/MongoLocationProviderQuota.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -49,7 +50,13 @@ async function start() {
   const usageStore = new MongoUsageStore();
   const ai = createAiRuntime({ config: loadAiConfig(process.env, { isProduction: env.isProduction }), logger, usageStore });
   app.locals.ai = ai;
-  const locationServices = createLocationServices({ config: env, logger });
+  const locationQuota = new MongoLocationProviderQuota({ config: env });
+  app.locals.locationProviderQuota = locationQuota;
+  const locationServices = createLocationServices({
+    config: env,
+    logger,
+    quotaStore: locationQuota
+  });
   app.locals.nearbyResearchCache = new NearbyResearchCache();
   if (env.openWeatherEnabled) {
     logger.warn("OpenWeather is explicitly enabled as the preferred weather provider; check account quotas and billing. Open-Meteo is configured as fallback.");
@@ -75,6 +82,7 @@ async function start() {
   for (const warning of ai.config.warnings) logger.warn("AI configuration warning", { warning });
 
   await connectDatabase();
+  await locationQuota.initialize();
   // Apply the usage-retention policy to the existing collection; a failure here is not fatal.
   usageStore.syncRetention(ai.config.usage.retentionDays).catch((error) => logger.error("AI usage retention sync failed", { error: error?.message }));
   server.listen(env.port, () => {

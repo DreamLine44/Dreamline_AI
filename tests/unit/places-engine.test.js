@@ -179,6 +179,85 @@ test("Geoapify server errors and timeouts fall through to TomTom", async () => {
   }
 });
 
+test("a shared quota exhaustion skips the provider and falls back without an HTTP call", async () => {
+  const consumed = [];
+  const requests = [];
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    quotaStore: {
+      async consume({ provider, operation }) {
+        consumed.push([provider, operation]);
+        if (provider === "geoapify") {
+          const error = new Error("Shared request budget exhausted.");
+          error.statusCode = 429;
+          error.code = "LOCATION_PROVIDER_QUOTA_EXHAUSTED";
+          error.cooldownUntil = Date.now() + 60_000;
+          throw error;
+        }
+      }
+    },
+    fetchImpl: async (url) => {
+      requests.push(new URL(url).hostname);
+      return Response.json({
+        results: [{
+          id: "tom-1",
+          poi: { name: "TomTom Fuel" },
+          position: { lat: 13.45, lon: -16.58 }
+        }]
+      });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 2000
+  });
+  assert.equal(result.provider, "tomtom");
+  assert.deepEqual(consumed, [["geoapify", "nearby"], ["tomtom", "nearby"]]);
+  assert.deepEqual(requests, ["api.tomtom.com"]);
+});
+
+test("fallback providers retain the expanded radius if the primary hits its shared rate cap", async () => {
+  let geoapifyCalls = 0;
+  let tomtomRadius;
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    quotaStore: {
+      async consume({ provider }) {
+        if (provider === "geoapify" && ++geoapifyCalls > 1) {
+          const error = new Error("Shared request-rate cap reached.");
+          error.statusCode = 429;
+          error.code = "LOCATION_PROVIDER_RATE_LIMITED";
+          error.cooldownUntil = Date.now() + 1000;
+          throw error;
+        }
+      }
+    },
+    fetchImpl: async (url) => {
+      const requestUrl = new URL(url);
+      if (requestUrl.hostname === "api.geoapify.com") return Response.json({ features: [] });
+      tomtomRadius = Number(requestUrl.searchParams.get("radius"));
+      return Response.json({
+        results: [{
+          id: "tom-1",
+          poi: { name: "TomTom Fuel" },
+          position: { lat: 13.45, lon: -16.58 }
+        }]
+      });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+  assert.equal(result.provider, "tomtom");
+  assert.equal(result.radiusMeters, 3000);
+  assert.equal(tomtomRadius, 3000);
+});
+
 test("unconfigured providers are skipped and missing provider keys fail explicitly", async () => {
   const calls = [];
   const engine = new PlacesEngine({

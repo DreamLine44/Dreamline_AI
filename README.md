@@ -318,10 +318,11 @@ commit them.
 - **LocationIQ (reverse-geocoding fallback):** register at
   [LocationIQ](https://my.locationiq.com/), then copy an Access Token from its dashboard. Set
   `LOCATIONIQ_API_KEY`; the default US host is `https://us1.locationiq.com` (EU users may use
-  `https://eu1.locationiq.com`). Its free plan lists 5,000 daily requests for included APIs, but
-  Nearby/POI entitlement is plan-dependent and is **off by default**. Only set
-  `LOCATIONIQ_NEARBY_ENABLED=true` if the account confirms that endpoint is included. Add the
-  required LocationIQ attribution link when showing its results.
+  `https://eu1.locationiq.com`). Its published Free plan lists Geocoding APIs and 5,000 daily
+  requests, but does not list Nearby/POI access. Accordingly Nearby is **off by default** and the
+  key is used for reverse geocoding only. Do not set `LOCATIONIQ_NEARBY_ENABLED=true` unless your
+  account dashboard confirms the endpoint is included in your plan. Add the required LocationIQ
+  attribution link when showing its results.
   [Reverse API docs](https://docs.locationiq.com/docs/reverse-geocoding) ·
   [Pricing](https://locationiq.com/pricing)
 - **TomTom (third provider):** register at [MyTomTom](https://my.tomtom.com/) and copy the key from
@@ -333,12 +334,22 @@ commit them.
   [Pricing](https://developer.tomtom.com/pricing) ·
   [API key steps](https://docs.tomtom.com/platform/documentation/my-tomtom/how-to-get-a-tomtom-api-key)
 
-**Free tiers are quota-limited, not guaranteed unlimited or permanently free.** Confirm current
-usage, terms, any billing setup, and hard quota controls in each provider dashboard. Keep keys on
-the server and configure provider-side restrictions/quotas where available. Geoapify and LocationIQ
-keys are sent to their services in HTTPS query parameters; app logs do not include provider query
-strings. TomTom free usage is monthly, so avoid treating the 10/hour app limit as a safe monthly
-quota for many accounts.
+**Free tiers are quota-limited, not guaranteed unlimited or permanently free.** The app also uses
+MongoDB-backed shared request ceilings (default 1,000 Geoapify/day, 2,000 LocationIQ/day,
+1,000 TomTom nearby/month, and 8,000 TomTom reverse-geocoding/month). The counter is atomic and
+shared by all Railway replicas using the same MongoDB database; when the database cannot enforce a
+quota, provider requests fail closed. Per-account provider-aware hourly limits are also atomic and
+shared across replicas and location routes (fixed UTC hour windows). A shared atomic pace limits each
+provider to at most one outbound attempt per second across replicas. These ceilings cover this app
+only, not usage of the same key elsewhere, and are request attempts rather than provider credits.
+Geoapify and LocationIQ daily caps combine nearby and reverse-geocoding attempts; TomTom nearby and
+reverse calls have separate monthly caps. Set dashboard hard limits too,
+especially for credits/billing; confirm actual plan entitlements before enabling any provider.
+Per-account hourly throttles are also shared across location and chat routes in each server process.
+Keep keys on the server. Geoapify and LocationIQ keys are sent to their services in HTTPS query
+parameters; app logs do not include provider query strings. TomTom quotas are monthly; the shared
+cap is deliberately below the published free quota but should still be matched to the account's
+dashboard and any other use of that key.
 
 On the Nearby page, **Automatically research surroundings** is off by default and requires
 **Include location in every chat** to be enabled first. While location tracking is active, it requests
