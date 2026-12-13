@@ -196,7 +196,8 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
   ±100 m; tries configured Geoapify, explicitly entitled LocationIQ, TomTom, then optional Google
-  Places. A sparse search at 1 km expands once to 3 km. Set `remember: true` only for the explicit
+  Places. Every provider is constrained to the radius selected by the user; use a wider radius to
+  search farther. Set `remember: true` only for the explicit
   automatic-surroundings option; its generic results are cached per account in process memory for
   at most 10 minutes. Provider data may be incomplete or outdated.
 - `DELETE /api/v1/location/nearby-context` - clear the signed-in user's temporary surroundings cache
@@ -286,8 +287,8 @@ Wi-Fi, or cellular signals, and the app cannot force a more accurate fix.
 Nearby search uses configured providers in order: Geoapify, LocationIQ only when
 `LOCATIONIQ_NEARBY_ENABLED=true`, TomTom, then Google Places only when its existing enable flag and
 key are configured. It skips unconfigured providers, validates and normalizes result coordinates,
-deduplicates and sorts by Haversine distance, and returns at most twenty results. If a 500 m or 1 km
-query is empty, the first provider is retried once at 3 km before proceeding through fallbacks.
+deduplicates and sorts by Haversine distance, and returns at most twenty results within the selected
+radius. Empty results from one provider proceed to the next provider at that same radius.
 Provider results include the actual provider and attribution; empty results mean “no mapped listings
 returned,” not proof that no place exists. Requests are bounded by five-second per-provider timeouts
 and a twelve-second total budget. Successful and empty normalized results are cached in bounded

@@ -78,23 +78,25 @@ test("Geoapify removes duplicate listings with different IDs at the same named l
   assert.equal(result.results.length, 1);
 });
 
-test("empty Geoapify results expand the search radius once before returning", async () => {
+test("a sparse search never returns places outside the selected radius", async () => {
   const radii = [];
   const engine = new PlacesEngine({
     config: config(),
     fetchImpl: async (url) => {
       radii.push(Number(new URL(url).searchParams.get("filter").split(",")[2]));
-      return Response.json({ features: [] });
+      return Response.json({
+        features: [geoFeature({ latitude: 13.465, longitude: -16.58 })]
+      });
     }
   });
   const result = await engine.searchNearby({
     latitude: 13.45,
     longitude: -16.58,
     category: "fuel",
-    radiusMeters: 1000
+    radiusMeters: 500
   });
-  assert.deepEqual(radii, [1000, 3000]);
-  assert.equal(result.radiusMeters, 3000);
+  assert.deepEqual(radii, [500]);
+  assert.equal(result.radiusMeters, 500);
   assert.deepEqual(result.results, []);
 });
 
@@ -218,22 +220,10 @@ test("a shared quota exhaustion skips the provider and falls back without an HTT
   assert.deepEqual(requests, ["api.tomtom.com"]);
 });
 
-test("fallback providers retain the expanded radius if the primary hits its shared rate cap", async () => {
-  let geoapifyCalls = 0;
+test("fallback providers keep the user's selected radius after an empty primary result", async () => {
   let tomtomRadius;
   const engine = new PlacesEngine({
     config: config({ tomtomApiKey: "tomtom-test-key" }),
-    quotaStore: {
-      async consume({ provider }) {
-        if (provider === "geoapify" && ++geoapifyCalls > 1) {
-          const error = new Error("Shared request-rate cap reached.");
-          error.statusCode = 429;
-          error.code = "LOCATION_PROVIDER_RATE_LIMITED";
-          error.cooldownUntil = Date.now() + 1000;
-          throw error;
-        }
-      }
-    },
     fetchImpl: async (url) => {
       const requestUrl = new URL(url);
       if (requestUrl.hostname === "api.geoapify.com") return Response.json({ features: [] });
@@ -251,11 +241,11 @@ test("fallback providers retain the expanded radius if the primary hits its shar
     latitude: 13.45,
     longitude: -16.58,
     category: "fuel",
-    radiusMeters: 1000
+    radiusMeters: 500
   });
   assert.equal(result.provider, "tomtom");
-  assert.equal(result.radiusMeters, 3000);
-  assert.equal(tomtomRadius, 3000);
+  assert.equal(result.radiusMeters, 500);
+  assert.equal(tomtomRadius, 500);
 });
 
 test("unconfigured providers are skipped and missing provider keys fail explicitly", async () => {
@@ -410,6 +400,76 @@ test("coarse TomTom reverse geocoding does not send full-precision coordinates",
   });
   assert.match(requestUrl.pathname, /13\.454,-16\.579/);
   assert.doesNotMatch(requestUrl.pathname, /13\.454321|-16\.578901/);
+});
+
+test("TomTom reverse geocoding prefers the most specific locality name over its municipality", async () => {
+  const engine = new PlacesEngine({
+    config: config({
+      geoapifyApiKey: "",
+      locationIqApiKey: "",
+      tomtomApiKey: "tomtom-test-key"
+    }),
+    fetchImpl: async () => Response.json({
+      addresses: [{
+        address: {
+          municipality: "Yundum",
+          municipalitySubdivision: "",
+          localName: "Busumbala",
+          countrySecondarySubdivision: "Kombo South",
+          countrySubdivisionName: "West Coast",
+          country: "The Gambia",
+          countryCode: "GM"
+        }
+      }]
+    })
+  });
+  const result = await engine.reverseGeocode({
+    latitude: 13.334268,
+    longitude: -16.671602,
+    precise: true
+  });
+  assert.equal(result.precision, "area");
+  assert.equal(result.locality, "Busumbala");
+  assert.match(result.label, /^Busumbala, Kombo South, West Coast, The Gambia$/);
+});
+
+test("precise reverse geocoding keeps the most detailed area result instead of the last provider result", async () => {
+  const engine = new PlacesEngine({
+    config: config({
+      tomtomApiKey: "tomtom-test-key"
+    }),
+    fetchImpl: async (url) => {
+      if (new URL(url).hostname === "api.geoapify.com") {
+        return Response.json({
+          results: [{
+            city: "Yundum",
+            suburb: "Busumbala",
+            county: "Kombo South",
+            state: "West Coast",
+            country: "The Gambia"
+          }]
+        });
+      }
+      return Response.json({
+        addresses: [{
+          address: {
+            municipality: "Yundum",
+            countrySecondarySubdivision: "Kombo South",
+            countrySubdivisionName: "West Coast",
+            country: "The Gambia",
+            countryCode: "GM"
+          }
+        }]
+      });
+    }
+  });
+  const result = await engine.reverseGeocode({
+    latitude: 13.334268,
+    longitude: -16.671602,
+    precise: true
+  });
+  assert.equal(result.provider, "geoapify");
+  assert.match(result.label, /^Busumbala, Yundum,/);
 });
 
 test("reverse-geocode cache does not merge nearby precise fixes", async () => {

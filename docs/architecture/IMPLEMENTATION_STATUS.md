@@ -100,9 +100,10 @@ _Implementation notes reconciled during the provider-wiring audit._
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
   provider. Generic “what places are nearby/around me?” requests and specific categories use the
   configured Geoapify → explicitly entitled LocationIQ → TomTom → optional Google Places waterfall.
-  Missing provider keys are skipped. Empty results trigger one 1-to-3 km expansion before fallback;
-  results are normalized, deduplicated and sorted by Haversine distance. Results are bounded to
-  5 km and cached for a configurable 60 seconds by default. Per-account hourly caps use the
+  Missing provider keys are skipped. Empty results fall through to the next provider without
+  changing the user-selected radius; results are normalized, deduplicated and sorted by Haversine
+  distance. Results are bounded to 5 km and cached for a configurable 60 seconds by default.
+  Per-account hourly caps use the
   strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
   replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across
   replicas using the same database, with conservative daily Geoapify/LocationIQ and monthly TomTom

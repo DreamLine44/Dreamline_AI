@@ -246,17 +246,24 @@ function locationFromParts(parts, { provider, precise, countryCode = null }) {
   };
 }
 
+function areaSpecificity(result) {
+  return Number(Boolean(result.neighbourhood)) * 3
+    + Number(Boolean(result.locality)) * 2
+    + Number(Boolean(result.administrativeArea))
+    + Number(Boolean(result.region));
+}
+
 function normalizeGeoapifyLocation(payload, precise) {
   const item = payload?.results?.[0] ?? payload?.features?.[0]?.properties;
   if (!item || typeof item !== "object") return null;
   return locationFromParts({
-    locality: item.city ?? item.town ?? item.village ?? item.municipality,
+    locality: item.village || item.hamlet || item.town || item.city || item.municipality,
     administrativeArea: item.county ?? item.city_district ?? item.state_district,
     region: item.state ?? item.region ?? item.province,
     country: item.country,
     road: item.street,
     houseNumber: item.housenumber,
-    neighbourhood: item.suburb ?? item.neighbourhood ?? item.quarter
+    neighbourhood: item.suburb || item.neighbourhood || item.quarter || item.locality
   }, { provider: "geoapify", precise, countryCode: item.country_code?.toUpperCase?.() ?? null });
 }
 
@@ -264,13 +271,13 @@ function normalizeLocationIqLocation(payload, precise) {
   const address = payload?.address;
   if (!address || typeof address !== "object") return null;
   return locationFromParts({
-    locality: address.city ?? address.town ?? address.village ?? address.municipality,
+    locality: address.village || address.hamlet || address.town || address.city || address.municipality,
     administrativeArea: address.county ?? address.city_district ?? address.state_district,
     region: address.state ?? address.region ?? address.province,
     country: address.country,
     road: address.road ?? address.pedestrian ?? address.residential,
     houseNumber: address.house_number,
-    neighbourhood: address.neighbourhood ?? address.suburb ?? address.quarter
+    neighbourhood: address.neighbourhood || address.suburb || address.quarter || address.locality
   }, { provider: "locationiq", precise, countryCode: address.country_code?.toUpperCase?.() ?? null });
 }
 
@@ -279,13 +286,13 @@ function normalizeTomTomLocation(payload, precise) {
   const address = item?.address;
   if (!address || typeof address !== "object") return null;
   return locationFromParts({
-    locality: address.municipality ?? address.municipalitySubdivision ?? address.localName,
+    locality: address.municipalitySubdivision || address.localName || address.municipality,
     administrativeArea: address.countrySecondarySubdivision ?? address.countrySubdivisionName,
     region: address.countrySubdivisionName ?? address.countrySubdivision,
     country: address.country,
     road: address.streetName,
     houseNumber: address.streetNumber,
-    neighbourhood: address.municipalitySubdivision
+    neighbourhood: address.municipalitySubdivision || address.localName
   }, { provider: "tomtom", precise, countryCode: address.countryCode });
 }
 
@@ -523,50 +530,43 @@ export class PlacesEngine {
     let lastEmpty;
     let lastError;
     const deadline = this.now() + this.totalTimeoutMs;
-    let fallbackRadiusMeters = radiusMeters;
     for (const provider of providers) {
       if (signal?.aborted) throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
       if (this.#isCoolingDown(provider)) continue;
       try {
-        const searchRadii = provider === providers[0] && radiusMeters <= 1000
-          ? [radiusMeters, 3000]
-          : [fallbackRadiusMeters];
-        for (const candidateRadiusMeters of searchRadii) {
-          fallbackRadiusMeters = Math.max(fallbackRadiusMeters, candidateRadiusMeters);
-          const results = provider === "geoapify"
-            ? await this.#searchGeoapify({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
+        const results = provider === "geoapify"
+          ? await this.#searchGeoapify({ category, latitude, longitude, radiusMeters, signal, deadline })
+          : provider === "locationiq"
+            ? await this.#searchLocationIq({ category, latitude, longitude, radiusMeters, signal, deadline })
+            : provider === "tomtom"
+              ? await this.#searchTomTom({ category, latitude, longitude, radiusMeters, signal, deadline })
+              : (await this.#searchGooglePlaces({ latitude, longitude, category, radiusMeters, signal })).results;
+        const value = {
+          provider,
+          category: CATEGORY_LABELS[category],
+          radiusMeters,
+          retrievedAt: new Date(this.now()).toISOString(),
+          results,
+          attribution: provider === "geoapify"
+            ? "Powered by Geoapify · © OpenStreetMap contributors"
             : provider === "locationiq"
-              ? await this.#searchLocationIq({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
+              ? "Search by LocationIQ.com · © OpenStreetMap contributors"
               : provider === "tomtom"
-                ? await this.#searchTomTom({ category, latitude, longitude, radiusMeters: candidateRadiusMeters, signal, deadline })
-                : (await this.#searchGooglePlaces({ latitude, longitude, category, radiusMeters: candidateRadiusMeters, signal })).results;
-          const value = {
-            provider,
-            category: CATEGORY_LABELS[category],
-            radiusMeters: candidateRadiusMeters,
-            retrievedAt: new Date(this.now()).toISOString(),
-            results,
-            attribution: provider === "geoapify"
-              ? "Powered by Geoapify · © OpenStreetMap contributors"
-              : provider === "locationiq"
-                ? "Search by LocationIQ.com · © OpenStreetMap contributors"
-                : provider === "tomtom"
-                  ? "© TomTom"
-                  : "Google Maps",
-            attributionUrl: provider === "geoapify"
-              ? "https://www.geoapify.com/"
-              : provider === "locationiq"
-                ? "https://locationiq.com/"
-                : provider === "tomtom"
-                  ? "https://www.tomtom.com/"
-                  : "https://maps.google.com/"
-          };
-          if (results.length) {
-            if (provider !== "google_places") this.#cacheSet(cacheKey, value);
-            return value;
-          }
-          lastEmpty = value;
+                ? "© TomTom"
+                : "Google Maps",
+          attributionUrl: provider === "geoapify"
+            ? "https://www.geoapify.com/"
+            : provider === "locationiq"
+              ? "https://locationiq.com/"
+              : provider === "tomtom"
+                ? "https://www.tomtom.com/"
+                : "https://maps.google.com/"
+        };
+        if (results.length) {
+          if (provider !== "google_places") this.#cacheSet(cacheKey, value);
+          return value;
         }
+        lastEmpty = value;
       } catch (error) {
         if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
         if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
@@ -660,7 +660,9 @@ export class PlacesEngine {
             : await this.#reverseTomTom(input);
         if (!result) continue;
         if (precise && result.precision !== "address") {
-          lastResult = result;
+          if (!lastResult || areaSpecificity(result) > areaSpecificity(lastResult)) {
+            lastResult = result;
+          }
           continue;
         }
         this.#cacheSet(cacheKey, result);
