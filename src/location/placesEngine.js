@@ -4,6 +4,12 @@ import { GooglePlacesNearbyService } from "./googlePlacesNearby.js";
 
 const MAX_RESULTS = 20;
 const PROVIDER_COOLDOWN_MS = 5 * 60_000;
+const PROVIDER_ATTRIBUTION = Object.freeze({
+  geoapify: { label: "Geoapify", attribution: "Powered by Geoapify · © OpenStreetMap contributors", url: "https://www.geoapify.com/" },
+  locationiq: { label: "LocationIQ", attribution: "Search by LocationIQ.com · © OpenStreetMap contributors", url: "https://locationiq.com/" },
+  tomtom: { label: "TomTom", attribution: "© TomTom", url: "https://www.tomtom.com/" },
+  google_places: { label: "Google Places", attribution: "Google Maps", url: "https://maps.google.com/" }
+});
 const CATEGORY_LABELS = Object.freeze({
   pharmacy: "Pharmacy",
   food: "Food",
@@ -123,6 +129,28 @@ function isDuplicate(seen, id, name, latitude, longitude) {
   if (id) seen.add(`id:${id}`);
   seen.add(locationKey);
   return false;
+}
+
+function mergeProviderResults(providerResults, radiusMeters) {
+  const merged = [];
+  for (const { provider, results } of providerResults) {
+    for (const place of results) {
+      const taggedPlace = { ...place, provider, providers: [provider] };
+      const normalizedName = place.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const duplicate = merged.find((existing) =>
+        existing.name.toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedName &&
+        distanceMeters(existing.coordinates, place.coordinates) <= 50
+      );
+      if (duplicate) {
+        duplicate.providers = [...new Set([...duplicate.providers, provider])];
+        if (!duplicate.address && taggedPlace.address) duplicate.address = taggedPlace.address;
+        if (!duplicate.website && taggedPlace.website) duplicate.website = taggedPlace.website;
+        continue;
+      }
+      if (place.distanceMeters <= radiusMeters) merged.push(taggedPlace);
+    }
+  }
+  return merged.sort((first, second) => first.distanceMeters - second.distanceMeters).slice(0, MAX_RESULTS);
 }
 
 function normalizeGeoapifyPlaces(payload, category, origin, radiusMeters) {
@@ -530,7 +558,9 @@ export class PlacesEngine {
     let lastEmpty;
     let lastError;
     const deadline = this.now() + this.totalTimeoutMs;
-    for (const provider of providers) {
+    const providerResults = [];
+    const attemptedProviders = [];
+    for (const provider of providers.filter((id) => id !== "google_places")) {
       if (signal?.aborted) throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
       if (this.#isCoolingDown(provider)) continue;
       try {
@@ -538,35 +568,10 @@ export class PlacesEngine {
           ? await this.#searchGeoapify({ category, latitude, longitude, radiusMeters, signal, deadline })
           : provider === "locationiq"
             ? await this.#searchLocationIq({ category, latitude, longitude, radiusMeters, signal, deadline })
-            : provider === "tomtom"
-              ? await this.#searchTomTom({ category, latitude, longitude, radiusMeters, signal, deadline })
-              : (await this.#searchGooglePlaces({ latitude, longitude, category, radiusMeters, signal })).results;
-        const value = {
-          provider,
-          category: CATEGORY_LABELS[category],
-          radiusMeters,
-          retrievedAt: new Date(this.now()).toISOString(),
-          results,
-          attribution: provider === "geoapify"
-            ? "Powered by Geoapify · © OpenStreetMap contributors"
-            : provider === "locationiq"
-              ? "Search by LocationIQ.com · © OpenStreetMap contributors"
-              : provider === "tomtom"
-                ? "© TomTom"
-                : "Google Maps",
-          attributionUrl: provider === "geoapify"
-            ? "https://www.geoapify.com/"
-            : provider === "locationiq"
-              ? "https://locationiq.com/"
-              : provider === "tomtom"
-                ? "https://www.tomtom.com/"
-                : "https://maps.google.com/"
-        };
-        if (results.length) {
-          if (provider !== "google_places") this.#cacheSet(cacheKey, value);
-          return value;
-        }
-        lastEmpty = value;
+            : await this.#searchTomTom({ category, latitude, longitude, radiusMeters, signal, deadline });
+        attemptedProviders.push(provider);
+        if (results.length) providerResults.push({ provider, results });
+        else lastEmpty = { provider, results: [] };
       } catch (error) {
         if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
         if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
@@ -574,8 +579,90 @@ export class PlacesEngine {
         this.#noteProviderFailure(provider, error);
       }
     }
+
+    const mergedResults = mergeProviderResults(providerResults, radiusMeters);
+    if (mergedResults.length) {
+      const usedProviders = [...new Set(providerResults.map(({ provider }) => provider))];
+      const metadata = usedProviders.map((id) => ({
+        id,
+        attribution: PROVIDER_ATTRIBUTION[id].attribution,
+        attributionUrl: PROVIDER_ATTRIBUTION[id].url
+      }));
+      const primary = metadata[0];
+      const value = {
+        provider: primary.id,
+        providers: metadata,
+        category: CATEGORY_LABELS[category],
+        radiusMeters,
+        retrievedAt: new Date(this.now()).toISOString(),
+        results: mergedResults,
+        attribution: metadata.map(({ attribution }) => attribution).join(" · "),
+        attributionUrl: primary.attributionUrl
+      };
+      this.#cacheSet(cacheKey, value);
+      return value;
+    }
+
+    if (providers.includes("google_places") && !this.#isCoolingDown("google_places")) {
+      try {
+        const googleResult = await this.#searchGooglePlaces({
+          latitude, longitude, category, radiusMeters, signal
+        });
+        if (googleResult.results.length) {
+          const value = {
+            ...googleResult,
+            providers: [{
+              id: "google_places",
+              attribution: PROVIDER_ATTRIBUTION.google_places.attribution,
+              attributionUrl: PROVIDER_ATTRIBUTION.google_places.url
+            }],
+            results: googleResult.results.map((place) => ({
+              ...place,
+              provider: "google_places",
+              providers: ["google_places"]
+            }))
+          };
+          return value;
+        }
+        attemptedProviders.push("google_places");
+        lastEmpty = {
+          provider: "google_places",
+          category: CATEGORY_LABELS[category],
+          radiusMeters,
+          retrievedAt: new Date(this.now()).toISOString(),
+          results: [],
+          attribution: PROVIDER_ATTRIBUTION.google_places.attribution,
+          attributionUrl: PROVIDER_ATTRIBUTION.google_places.url
+        };
+      } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+        if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
+        lastError = error;
+        this.#noteProviderFailure("google_places", error);
+      }
+    }
+
     if (lastEmpty) {
-      if (lastEmpty.provider !== "google_places") this.#cacheSet(cacheKey, lastEmpty);
+      const metadata = [...new Set(attemptedProviders)].map((id) => ({
+        id,
+        attribution: PROVIDER_ATTRIBUTION[id].attribution,
+        attributionUrl: PROVIDER_ATTRIBUTION[id].url
+      }));
+      lastEmpty = {
+        ...lastEmpty,
+        category: CATEGORY_LABELS[category],
+        radiusMeters,
+        retrievedAt: new Date(this.now()).toISOString(),
+        results: [],
+        providers: metadata,
+        attribution: metadata.length
+          ? metadata.map(({ attribution }) => attribution).join(" · ")
+          : lastEmpty.attribution,
+        attributionUrl: metadata[0]?.attributionUrl ?? PROVIDER_ATTRIBUTION[lastEmpty.provider].url
+      };
+      if (lastEmpty.provider !== "google_places") {
+        this.#cacheSet(cacheKey, lastEmpty);
+      }
       return lastEmpty;
     }
     if (lastError) throw lastError;

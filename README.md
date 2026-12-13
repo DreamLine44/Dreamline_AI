@@ -250,8 +250,9 @@ Wi-Fi, cellular, and other permitted signals. DreamLine does not directly contro
 Wi-Fi access points, or expose router/device identifiers. Reported accuracy varies and does not
 guarantee a precise street address. The optional Google Maps directions link sends
 selected-place coordinates to Google only if clicked. Nearby searches send shared device coordinates
-to configured providers in sequence until one returns results; optional Google Places receives
-coordinates only if its fallback is reached. A separate, off-by-default
+to every configured Geoapify, entitled LocationIQ, and TomTom provider so their listings can be
+merged; optional Google Places receives coordinates only if those providers return no listings.
+A separate, off-by-default
 automatic-surroundings setting sends a fresh fix to the configured nearby provider while tracking
 is active; its bounded result cache stays in server process memory for at most ten minutes and can be
 cleared in the app. Browser location tracking uses `watchPosition` only after
@@ -284,12 +285,12 @@ the same checks for both chat and the Nearby page; it will not substitute IP loc
 practical quality threshold, not a guarantee of exact GPS coordinates. The browser may combine GPS,
 Wi-Fi, or cellular signals, and the app cannot force a more accurate fix.
 
-Nearby search uses configured providers in order: Geoapify, LocationIQ only when
-`LOCATIONIQ_NEARBY_ENABLED=true`, TomTom, then Google Places only when its existing enable flag and
-key are configured. It skips unconfigured providers, validates and normalizes result coordinates,
-deduplicates and sorts by Haversine distance, and returns at most twenty results within the selected
-radius. Empty results from one provider proceed to the next provider at that same radius.
-Provider results include the actual provider and attribution; empty results mean “no mapped listings
+Nearby search merges results from configured providers: Geoapify, LocationIQ only when
+`LOCATIONIQ_NEARBY_ENABLED=true`, and TomTom. It skips unconfigured providers, validates and
+normalizes result coordinates, deduplicates cross-provider matches, and sorts by Haversine distance,
+returning at most twenty results within the selected radius. Optional Google Places is queried only
+when the other configured providers return no listings and may incur charges.
+Each listing includes its actual provider and attribution; empty results mean “no mapped listings
 returned,” not proof that no place exists. Requests are bounded by five-second per-provider timeouts
 and a twelve-second total budget. Successful and empty normalized results are cached in bounded
 server memory for 60 seconds by default. Per-account hourly limits are shared across location and

@@ -552,8 +552,9 @@ function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, w
     ? ` GPS course over ground: ${location.headingDegrees === null ? "unavailable or too slow to determine" : `${location.headingDegrees.toFixed(0)} degrees`}. This is direction of travel, not the direction the device or user is facing.`
     : "";
   const placeSummary = nearbyPlaces
-    ? nearbyPlaces.results.map(({ name, category, distanceMeters, address, googleMapsUri, openStreetMapUrl, directionsUrl }) => ({
-      name, category, distanceMeters, ...(address ? { address } : {}), mapUrl: googleMapsUri ?? openStreetMapUrl ?? directionsUrl
+    ? nearbyPlaces.results.map(({ name, category, distanceMeters, address, googleMapsUri, openStreetMapUrl, directionsUrl, provider, providers }) => ({
+      name, category, distanceMeters, provider, providers,
+      ...(address ? { address } : {}), mapUrl: googleMapsUri ?? openStreetMapUrl ?? directionsUrl
     }))
     : undefined;
   const weatherSummary = weather ? {
@@ -798,9 +799,13 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
   const sources = nearbyPlaces.results.slice(0, 5).map((place) => ({
     title: place.name,
     url: place.googleMapsUri ?? place.openStreetMapUrl ?? place.directionsUrl,
-    provider,
+    provider: place.provider ?? provider,
     retrievedAt
   }));
+  const providerNames = [...new Set(
+    (nearbyPlaces.providers ?? [{ id: provider }]).map(({ id }) => locationProviderLabel(id))
+  )];
+  const providerSummary = providerNames.join(", ") || providerName;
   const spanish = responseLanguage === "es-ES";
   const spanishCategories = {
     "Pharmacy": "farmacias",
@@ -825,8 +830,8 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
   if (!nearbyPlaces.results.length) {
     return {
       text: spanish
-        ? `No encontré lugares mapeados de ${category} dentro de ${radius} de tu ubicación compartida. Los resultados de ${providerName} pueden estar incompletos; esto no confirma que no existan.`
-        : `I found no mapped ${category} listings within ${radius} of your shared location. ${providerName} results may be incomplete; this does not confirm that none exist.`,
+        ? `No encontré lugares mapeados de ${category} dentro de ${radius} de tu ubicación compartida. Los resultados de ${providerSummary} pueden estar incompletos; esto no confirma que no existan.`
+        : `I found no mapped ${category} listings within ${radius} of your shared location. ${providerSummary} results may be incomplete; this does not confirm that none exist.`,
       sources,
       transient: provider === "google_places",
       provider
@@ -837,17 +842,21 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
     const address = place.address ? ` · ${place.address}` : "";
     const categoryLabel = nearbyPlaces.category === "Nearby places" ? ` (${place.category})` : "";
     const mapUrl = place.googleMapsUri ?? place.openStreetMapUrl;
-    return `${index + 1}. **${place.name}**${categoryLabel} — ${formatPlaceDistance(place.distanceMeters)} ${spanish ? "de distancia en línea recta" : "away (straight-line distance)"}${address}\n   [${providerName}](${mapUrl})`;
+    const placeProvider = locationProviderLabel(place.provider ?? provider);
+    return `${index + 1}. **${place.name}**${categoryLabel} — ${formatPlaceDistance(place.distanceMeters)} ${spanish ? "de distancia en línea recta" : "away (straight-line distance)"}${address}\n   [${placeProvider}](${mapUrl})`;
   });
   const accuracy = Math.round(location.accuracy);
   const disclaimer = spanish
-    ? `Distancias aproximadas en línea recta desde la ubicación actual compartida (precisión indicada por el dispositivo: ±${accuracy} m); ordenadas de menor a mayor. Los datos de ${providerName} pueden estar incompletos o desactualizados y no confirman que un lugar siga funcionando o esté abierto.`
-    : `Approximate straight-line distances from your shared current device fix (device-reported accuracy: ±${accuracy} m), sorted nearest first; up to 20 matching listings are returned. ${providerName} data may be incomplete or outdated and does not confirm a place is still operating or open.`;
+    ? `Distancias aproximadas en línea recta desde la ubicación actual compartida (precisión indicada por el dispositivo: ±${accuracy} m); ordenadas de menor a mayor. Los datos de ${providerSummary} pueden estar incompletos o desactualizados y no confirman que un lugar siga funcionando o esté abierto.`
+    : `Approximate straight-line distances from your shared current device fix (device-reported accuracy: ±${accuracy} m), sorted nearest first; up to 20 matching listings are returned. ${providerSummary} data may be incomplete or outdated and does not confirm a place is still operating or open.`;
   const attribution = nearbyPlaces.attribution ?? providerName;
   const attributionUrl = nearbyPlaces.attributionUrl ?? "https://maps.google.com/";
+  const attributionLinks = (nearbyPlaces.providers ?? []).map(({ id, attribution: label, attributionUrl: url }) =>
+    url ? `[${label ?? locationProviderLabel(id)}](${url})` : null
+  ).filter(Boolean);
 
   return {
-    text: `${spanish ? "Lugares mapeados" : "Mapped"} ${category} ${spanish ? `dentro de ${radius} (consulta ${retrievedAt} UTC)` : `within ${radius} (lookup ${retrievedAt} UTC)`}:\n\n${entries.join("\n\n")}\n\n${disclaimer}\n\n[${attribution}](${attributionUrl})`,
+    text: `${spanish ? "Lugares mapeados" : "Mapped"} ${category} ${spanish ? `dentro de ${radius} (consulta ${retrievedAt} UTC)` : `within ${radius} (lookup ${retrievedAt} UTC)`}:\n\n${entries.join("\n\n")}\n\n${disclaimer}\n\n${attributionLinks.length ? attributionLinks.join(" · ") : `[${attribution}](${attributionUrl})`}`,
     sources,
     transient: provider === "google_places",
     provider

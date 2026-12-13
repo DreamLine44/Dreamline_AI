@@ -59,6 +59,83 @@ test("Geoapify nearby requests use provider lon,lat order and normalize/sort val
   assert.ok(result.results[0].distanceMeters > 0);
 });
 
+test("nearby results merge configured free providers and identify the source of each listing", async () => {
+  const calls = [];
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    fetchImpl: async (url) => {
+      const requestUrl = new URL(url);
+      calls.push(requestUrl.hostname);
+      if (requestUrl.hostname === "api.geoapify.com") {
+        return Response.json({
+          features: [geoFeature({ name: "Busumbala Fuel", latitude: 13.45, longitude: -16.58 })]
+        });
+      }
+      return Response.json({
+        results: [
+          {
+            id: "tom-duplicate",
+            poi: { name: "Busumbala Fuel" },
+            position: { lat: 13.45001, lon: -16.58 },
+            address: { freeformAddress: "Busumbala Road" }
+          },
+          {
+            id: "tom-local",
+            poi: { name: "Local Petrol Station" },
+            position: { lat: 13.451, lon: -16.58 },
+            address: { freeformAddress: "Busumbala" }
+          },
+          {
+            id: "tom-outside",
+            poi: { name: "Outside radius" },
+            position: { lat: 13.5, lon: -16.58 }
+          }
+        ]
+      });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+
+  assert.deepEqual(calls, ["api.geoapify.com", "api.tomtom.com"]);
+  assert.deepEqual(result.providers.map(({ id }) => id), ["geoapify", "tomtom"]);
+  assert.deepEqual(result.results.map(({ name }) => name), ["Busumbala Fuel", "Local Petrol Station"]);
+  assert.deepEqual(result.results[0].providers, ["geoapify", "tomtom"]);
+  assert.equal(result.results[1].provider, "tomtom");
+  assert.ok(result.results.every(({ distanceMeters }) => distanceMeters <= 1000));
+});
+
+test("Google Places is not called when configured free providers return any nearby results", async () => {
+  let googleCalls = 0;
+  const engine = new PlacesEngine({
+    config: config({
+      googlePlacesEnabled: true,
+      googlePlacesApiKey: "google-test-key"
+    }),
+    googlePlaces: {
+      configured: true,
+      async searchNearby() {
+        googleCalls++;
+        return { results: [] };
+      }
+    },
+    fetchImpl: async () => Response.json({
+      features: [geoFeature()]
+    })
+  });
+  await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+  assert.equal(googleCalls, 0);
+});
+
 test("Geoapify removes duplicate listings with different IDs at the same named location", async () => {
   const engine = new PlacesEngine({
     config: config(),

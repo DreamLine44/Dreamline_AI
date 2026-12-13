@@ -99,10 +99,11 @@ _Implementation notes reconciled during the provider-wiring audit._
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
   provider. Generic “what places are nearby/around me?” requests and specific categories use the
-  configured Geoapify → explicitly entitled LocationIQ → TomTom → optional Google Places waterfall.
-  Missing provider keys are skipped. Empty results fall through to the next provider without
-  changing the user-selected radius; results are normalized, deduplicated and sorted by Haversine
-  distance. Results are bounded to 5 km and cached for a configurable 60 seconds by default.
+  configured Geoapify, explicitly entitled LocationIQ, and TomTom providers; listings are merged,
+  normalized, deduplicated and sorted by Haversine distance. Missing keys are skipped, and empty
+  results preserve the user-selected radius. Optional Google Places is queried only when the other
+  configured providers return no listings. Results are bounded to 5 km and cached for a configurable
+  60 seconds by default.
   Per-account hourly caps use the
   strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
   replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across
