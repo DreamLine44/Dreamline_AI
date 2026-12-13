@@ -434,11 +434,13 @@ test("TomTom reverse geocoding prefers the most specific locality name over its 
 });
 
 test("precise reverse geocoding keeps the most detailed area result instead of the last provider result", async () => {
+  let calls = 0;
   const engine = new PlacesEngine({
     config: config({
       tomtomApiKey: "tomtom-test-key"
     }),
     fetchImpl: async (url) => {
+      calls++;
       if (new URL(url).hostname === "api.geoapify.com") {
         return Response.json({
           results: [{
@@ -470,6 +472,13 @@ test("precise reverse geocoding keeps the most detailed area result instead of t
   });
   assert.equal(result.provider, "geoapify");
   assert.match(result.label, /^Busumbala, Yundum,/);
+  assert.deepEqual(result.providerMatches.map(({ provider }) => provider), ["geoapify", "tomtom"]);
+  await engine.reverseGeocode({
+    latitude: 13.334268,
+    longitude: -16.671602,
+    precise: true
+  });
+  assert.equal(calls, 2, "area-only provider results should also be cached");
 });
 
 test("reverse-geocode cache does not merge nearby precise fixes", async () => {

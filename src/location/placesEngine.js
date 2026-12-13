@@ -646,6 +646,7 @@ export class PlacesEngine {
     }
 
     let lastResult;
+    const areaResults = [];
     let lastError;
     const deadline = this.now() + this.totalTimeoutMs;
     for (const provider of providers) {
@@ -660,6 +661,7 @@ export class PlacesEngine {
             : await this.#reverseTomTom(input);
         if (!result) continue;
         if (precise && result.precision !== "address") {
+          areaResults.push(result);
           if (!lastResult || areaSpecificity(result) > areaSpecificity(lastResult)) {
             lastResult = result;
           }
@@ -674,7 +676,24 @@ export class PlacesEngine {
         this.#noteProviderFailure(provider, error);
       }
     }
-    if (lastResult) return lastResult;
+    if (lastResult) {
+      const uniqueResults = [...new Map(areaResults.map((result) => [
+        result.label.toLowerCase(),
+        result
+      ])).values()];
+      const value = {
+        ...lastResult,
+        ...(uniqueResults.length > 1
+          ? {
+              providerMatches: uniqueResults.map(({ provider, label, attribution, attributionUrl }) => ({
+                provider, label, attribution, attributionUrl
+              }))
+            }
+          : {})
+      };
+      this.#cacheSet(cacheKey, value);
+      return value;
+    }
     if (lastError) throw lastError;
     throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");
   }

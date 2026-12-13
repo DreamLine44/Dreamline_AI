@@ -1108,6 +1108,50 @@ test("where-am-I remains approximate when the map has no street-level result", a
   });
 });
 
+test("where-am-I reports disagreeing area providers instead of presenting one as exact", async () => {
+  const store = new FakeConversationStore();
+  const timestamp = new Date().toISOString();
+  const geocoder = {
+    async reverseGeocode(input) {
+      assert.deepEqual(input, { latitude: 13.334263, longitude: -16.671672, precise: true });
+      return {
+        label: "Kombo North, West Coast Division, The Gambia",
+        precision: "area",
+        provider: "geoapify",
+        providerMatches: [
+          {
+            provider: "geoapify",
+            label: "Kombo North, West Coast Division, The Gambia",
+            attribution: "Powered by Geoapify",
+            attributionUrl: "https://www.geoapify.com/"
+          },
+          {
+            provider: "tomtom",
+            label: "Yundum, Kombo South, Brikama, The Gambia",
+            attribution: "© TomTom",
+            attributionUrl: "https://www.tomtom.com/"
+          }
+        ]
+      };
+    }
+  };
+
+  await withServer({ store, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Where am I?",
+      locationContext: { latitude: 13.334263, longitude: -16.671672, accuracy: 35, timestamp }
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /geocoders disagree on the approximate area/);
+    assert.match(body.data.response.text, /Kombo North, West Coast Division/);
+    assert.match(body.data.response.text, /Yundum, Kombo South, Brikama/);
+    assert.equal(body.data.response.sources.length, 2);
+  });
+});
+
 test("where-am-I without a shared location asks for device permission instead of web research", async () => {
   const store = new FakeConversationStore();
   let searchCalls = 0;
