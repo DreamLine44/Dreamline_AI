@@ -37,8 +37,13 @@ function configuredProviderIds(service, statusProperty, fallbackProperty) {
   return service?.[fallbackProperty];
 }
 
-export function nearbyProviderCandidates(service) {
-  return configuredProviderIds(service, "providerStatuses", "provider");
+export function nearbyProviderCandidates(service, radiusMeters) {
+  const resolved = configuredProviderIds(service, "providerStatuses", "provider");
+  const providers = Array.isArray(resolved) ? resolved : resolved ? [resolved] : [];
+  const radius = Number.isInteger(radiusMeters)
+    ? radiusMeters
+    : service?.defaultRadiusMeters ?? 1000;
+  return radius <= 1000 ? providers.filter((provider) => provider !== "tomtom") : providers;
 }
 
 export function reverseGeocodeProviderCandidates(service) {

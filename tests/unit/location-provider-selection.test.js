@@ -7,7 +7,7 @@ import { AppError } from "../../src/core/errors/AppError.js";
 
 const logger = { warn() {} };
 
-test("location services select Geoapify, then eligible LocationIQ, TomTom, and optional Google", () => {
+test("location services use explicitly enabled Google for close places before wider-area providers", () => {
   const defaults = createLocationServices({
     config: { openWeatherEnabled: false, openWeatherApiKey: "" },
     logger
@@ -46,13 +46,13 @@ test("location services select Geoapify, then eligible LocationIQ, TomTom, and o
   });
   assert.equal(weatherKeyWithoutOptIn.weather.provider, "open-meteo");
   assert.equal(weatherKeyWithoutOptIn.weather.fallbackProvider, null);
-  assert.equal(weatherKeyWithoutOptIn.nearby.provider, "geoapify");
-  assert.equal(weatherKeyWithoutOptIn.nearby.fallbackProvider, "locationiq");
+  assert.equal(weatherKeyWithoutOptIn.nearby.provider, "google_places");
+  assert.equal(weatherKeyWithoutOptIn.nearby.fallbackProvider, "geoapify");
   assert.deepEqual(weatherKeyWithoutOptIn.nearby.providerStatuses.map(({ id, configured }) => [id, configured]), [
+    ["google_places", true],
     ["geoapify", true],
     ["locationiq", true],
-    ["tomtom", true],
-    ["google_places", true]
+    ["tomtom", true]
   ]);
 
   const optedIn = createLocationServices({

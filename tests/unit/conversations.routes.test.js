@@ -3,7 +3,6 @@ import express from "express";
 import test from "node:test";
 import { createConversationRouter } from "../../src/api/routes/conversation.routes.js";
 import { createErrorHandler } from "../../src/core/middleware/errorHandler.js";
-import { NearbyResearchCache } from "../../src/location/NearbyResearchCache.js";
 import { AppError } from "../../src/core/errors/AppError.js";
 
 class FakeConversationStore {
@@ -142,8 +141,7 @@ async function withServer({
   research,
   geocoder,
   places,
-  weather,
-  nearbyCache
+  weather
 } = {}, run) {
   const app = express();
   app.use(express.json());
@@ -161,7 +159,6 @@ async function withServer({
     resolveResearch: () => research,
     resolveGeocoder: () => geocoder,
     resolvePlaces: () => places,
-    resolveNearbyCache: () => nearbyCache,
     resolveWeather: () => weather,
     resolveAi: () => ai
   }));
@@ -1213,10 +1210,11 @@ test("movement questions without shared device location do not guess or call the
   });
 });
 
-test("nearest-hospital question uses mapped nearby results and does not send an unnecessary web search", async () => {
+test("nearest-hospital question keeps mapped places separate from explicitly requested web research", async () => {
   const store = new FakeConversationStore();
   let placeRequest;
   let searchCalls = 0;
+  let searchQuery;
   let aiCalls = 0;
   const timestamp = new Date().toISOString();
   const ai = {
@@ -1232,27 +1230,44 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
         provider: "geoapify",
         category: "Hospitals",
         radiusMeters: 5000,
-        results: [{
-          name: "Central Hospital",
-          category: "Hospitals",
-          distanceMeters: 850,
-          coordinates: { latitude: 13.45, longitude: -16.58 },
-          googleMapsUri: "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58",
-          directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
-        }],
+        results: [
+          {
+            name: "Central Hospital",
+            category: "Hospitals",
+            distanceMeters: 850,
+            coordinates: { latitude: 13.45, longitude: -16.58 },
+            googleMapsUri: "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58",
+            directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
+          },
+          {
+            name: "District Hospital",
+            category: "Hospitals",
+            distanceMeters: 1500,
+            coordinates: { latitude: 13.46, longitude: -16.58 },
+            googleMapsUri: "https://www.google.com/maps/search/?api=1&query=13.46%2C-16.58",
+            directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.46%2C-16.58"
+          }
+        ],
+        unavailableProviders: ["tomtom"],
         attribution: "Powered by Geoapify · © OpenStreetMap contributors",
         attributionUrl: "https://www.geoapify.com/"
       };
     }
   };
   const research = {
-    async webSearch() {
+    async webSearch(query) {
       searchCalls++;
-      return { provider: "tavily", query: "", sources: [] };
+      searchQuery = query;
+      return { provider: "tavily", query, sources: [] };
+    }
+  };
+  const geocoder = {
+    async reverseGeocode() {
+      return { label: "Banjul, The Gambia", precision: "area", provider: "geoapify" };
     }
   };
 
-  await withServer({ store, ai, research, places }, async ({ baseUrl }) => {
+  await withServer({ store, ai, research, geocoder, places }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
     const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
       content: "Find the nearest hospital.",
@@ -1268,20 +1283,31 @@ test("nearest-hospital question uses mapped nearby results and does not send an 
       category: "hospitals",
       radiusMeters: 5000
     });
-    assert.equal(searchCalls, 0);
+    assert.equal(searchCalls, 1);
+    assert.match(searchQuery, /near Banjul, The Gambia/);
+    assert.doesNotMatch(searchQuery, /13\.454321|-16\.578901/);
     assert.equal(aiCalls, 0, "nearby results are returned without asking the model to invent or embellish place names");
     assert.match(body.data.response.text, /Central Hospital/);
     assert.match(body.data.response.text, /850 m away/);
+    assert.match(body.data.response.text, /Closest \(within 1\.0 km\)/);
+    assert.match(body.data.response.text, /Further away/);
+    assert.match(body.data.response.text, /Some sources did not respond: TomTom/);
+    assert.match(body.data.response.text, /Live Tavily web search returned no usable listings/);
     assert.match(body.data.response.text, /Geoapify data may be incomplete or outdated/);
     assert.equal(body.data.response.sources[0].url, "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58");
   });
 });
 
-test("generic nearby-place questions use mapped place search instead of general web research", async () => {
+test("generic nearby-place questions keep live web mentions separate from mapped place search", async () => {
   const store = new FakeConversationStore();
   let placeRequest;
   let searchCalls = 0;
   const timestamp = new Date().toISOString();
+  const geocoder = {
+    async reverseGeocode() {
+      return { label: "Busumbala, The Gambia", precision: "area", provider: "geoapify" };
+    }
+  };
   const places = {
     async searchNearby({ latitude, longitude, category, radiusMeters }) {
       placeRequest = { latitude, longitude, category, radiusMeters };
@@ -1309,7 +1335,7 @@ test("generic nearby-place questions use mapped place search instead of general 
     }
   };
 
-  await withServer({ store, places, research }, async ({ baseUrl }) => {
+  await withServer({ store, places, research, geocoder }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
     for (const content of [
       "What places are around me?",
@@ -1334,35 +1360,14 @@ test("generic nearby-place questions use mapped place search instead of general 
       assert.match(body.data.response.text, /Groceries/);
       assert.match(body.data.response.text, /250 m away/);
     }
-    assert.equal(searchCalls, 0);
+    assert.equal(searchCalls, 3);
   });
 });
 
-test("generic nearby chat reuses cached surroundings only while the user has enabled automatic research", async () => {
+test("nearby chat always requests fresh mapped results, ignoring legacy cache-reuse flags", async () => {
   const store = new FakeConversationStore();
-  const nearbyCache = new NearbyResearchCache();
   const timestamp = new Date().toISOString();
   let searchCalls = 0;
-  nearbyCache.store({
-    userId: "user-1",
-    location: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp },
-    result: {
-      provider: "openstreetmap",
-      category: "Nearby places",
-      radiusMeters: 5000,
-      retrievedAt: timestamp,
-      results: [{
-        name: "Busumbala Market",
-        category: "Groceries",
-        distanceMeters: 250,
-        coordinates: { latitude: 13.45, longitude: -16.58 },
-        openStreetMapUrl: "https://www.openstreetmap.org/node/4",
-        directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
-      }],
-      attribution: "© OpenStreetMap contributors",
-      attributionUrl: "https://www.openstreetmap.org/copyright"
-    }
-  });
   const places = {
     async searchNearby() {
       searchCalls++;
@@ -1372,11 +1377,11 @@ test("generic nearby chat reuses cached surroundings only while the user has ena
         radiusMeters: 5000,
         retrievedAt: timestamp,
         results: [{
-          name: "Fresh Map Result",
+          name: `Fresh Map Result ${searchCalls}`,
           category: "Food",
           distanceMeters: 180,
           coordinates: { latitude: 13.45, longitude: -16.58 },
-          openStreetMapUrl: "https://www.openstreetmap.org/node/5",
+          openStreetMapUrl: `https://www.openstreetmap.org/node/${searchCalls}`,
           directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
         }],
         attribution: "© OpenStreetMap contributors",
@@ -1385,7 +1390,7 @@ test("generic nearby chat reuses cached surroundings only while the user has ena
     }
   };
 
-  await withServer({ store, places, nearbyCache }, async ({ baseUrl }) => {
+  await withServer({ store, places }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
     const conversationPath = `${baseUrl}/${created.data.conversation.id}`;
     const messagePath = `${conversationPath}/messages`;
@@ -1408,14 +1413,100 @@ test("generic nearby chat reuses cached surroundings only while the user has ena
     assert.equal(searchCalls, 1);
 
     const withConsent = await post(streamPath, { ...shared, reuseNearbyContext: true });
-    const cachedBody = await withConsent.text();
+    const freshStreamBody = await withConsent.text();
     assert.equal(withConsent.status, 200);
-    assert.match(cachedBody, /Busumbala Market/);
-    assert.equal(searchCalls, 1);
+    assert.match(freshStreamBody, /Fresh Map Result 2/);
+    assert.doesNotMatch(freshStreamBody, /Busumbala Market/);
+    assert.equal(searchCalls, 2);
   });
 });
 
-test("petrol-station wording with a typo returns only mapped results", async () => {
+test("explicit web research supplements nearby mapped places without claiming web-result distances", async () => {
+  const store = new FakeConversationStore();
+  const timestamp = new Date().toISOString();
+  let searchQuery;
+  let searchOptions;
+  let aiCalls = 0;
+  const geocoder = {
+    async reverseGeocode(input) {
+      assert.deepEqual(input, { latitude: 13.454321, longitude: -16.578901, precise: true });
+      return { label: "Busumbala, The Gambia", precision: "area", provider: "geoapify" };
+    }
+  };
+  const places = {
+    async searchNearby(input) {
+      assert.deepEqual(input, {
+        latitude: 13.454321,
+        longitude: -16.578901,
+        category: "food",
+        radiusMeters: 5000,
+        signal: input.signal
+      });
+      return {
+        provider: "geoapify",
+        category: "Food",
+        radiusMeters: 5000,
+        retrievedAt: timestamp,
+        results: [{
+          name: "Mapped Restaurant",
+          category: "Food",
+          distanceMeters: 350,
+          coordinates: { latitude: 13.454, longitude: -16.579 },
+          openStreetMapUrl: "https://www.openstreetmap.org/node/27",
+          directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.454%2C-16.579"
+        }],
+        attribution: "Powered by Geoapify",
+        attributionUrl: "https://www.geoapify.com/"
+      };
+    }
+  };
+  const research = {
+    async webSearch(query, options) {
+      searchQuery = query;
+      searchOptions = options;
+      return {
+        provider: "exa",
+        query,
+        sources: [{
+          title: "Restaurant directory for Busumbala",
+          url: "https://example.com/busumbala-restaurants",
+          content: "Directory listing; exact distance is not provided."
+        }]
+      };
+    }
+  };
+  const ai = {
+    async *stream() {
+      aiCalls++;
+      throw new Error("AI should not embellish provider-backed nearby results.");
+    }
+  };
+
+  await withServer({ store, geocoder, places, research, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Find nearby restaurants in Busumbala.",
+      research: true,
+      researchMode: "search",
+      researchProvider: "exa",
+      locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(searchQuery, /near Busumbala, The Gambia/);
+    assert.doesNotMatch(searchQuery, /13\.454321|-16\.578901/);
+    assert.equal(searchOptions.providerId, "exa");
+    assert.match(body.data.response.text, /Mapped Restaurant/);
+    assert.match(body.data.response.text, /Live Exa web mentions near Busumbala/);
+    assert.match(body.data.response.text, /not map-verified; distance and current availability are unknown/);
+    assert.match(body.data.response.text, /Restaurant directory for Busumbala/);
+    assert.equal(body.data.response.sources.length, 2);
+    assert.equal(aiCalls, 0);
+  });
+});
+
+test("petrol-station wording with a typo returns mapped results and optional web mentions separately", async () => {
   const store = new FakeConversationStore();
   let placeRequest;
   let searchCalls = 0;
@@ -1445,8 +1536,13 @@ test("petrol-station wording with a typo returns only mapped results", async () 
       return { provider: "tavily", query: "", sources: [] };
     }
   };
+  const geocoder = {
+    async reverseGeocode() {
+      return { label: "Busumbala, The Gambia", precision: "area", provider: "geoapify" };
+    }
+  };
 
-  await withServer({ store, research, places }, async ({ baseUrl }) => {
+  await withServer({ store, research, geocoder, places }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, {})).json();
     const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
       content: "where is the nearby petrol sataion",
@@ -1463,8 +1559,9 @@ test("petrol-station wording with a typo returns only mapped results", async () 
       category: "fuel",
       radiusMeters: 5000
     });
-    assert.equal(searchCalls, 0);
+    assert.equal(searchCalls, 1);
     assert.match(body, /Mapped Fuel Stop/);
+    assert.match(body, /Live Tavily web search returned no usable listings/);
     assert.doesNotMatch(body, /Speed Petrol Station|Manneh Kunda|Jah Oil Gas Station|99W4\+49W/);
   });
 });

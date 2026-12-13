@@ -9,7 +9,6 @@ import { MongoUsageStore } from "./ai/usage/stores.js";
 import { createInternetIntelligence } from "./research/createInternetIntelligence.js";
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
 import { createLocationServices } from "./location/createLocationServices.js";
-import { NearbyResearchCache } from "./location/NearbyResearchCache.js";
 import { MongoLocationProviderQuota } from "./location/MongoLocationProviderQuota.js";
 
 const app = createApp();
@@ -57,7 +56,6 @@ async function start() {
     logger,
     quotaStore: locationQuota
   });
-  app.locals.nearbyResearchCache = new NearbyResearchCache();
   if (env.openWeatherEnabled) {
     logger.warn("OpenWeather is explicitly enabled as the preferred weather provider; check account quotas and billing. Open-Meteo is configured as fallback.");
   }

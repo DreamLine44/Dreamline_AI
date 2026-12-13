@@ -2,7 +2,23 @@ import assert from "node:assert/strict";
 import express from "express";
 import test from "node:test";
 import { AppError } from "../../src/core/errors/AppError.js";
-import { createProviderAwareLocationLimiter } from "../../src/location/providerRateLimit.js";
+import {
+  createProviderAwareLocationLimiter,
+  nearbyProviderCandidates
+} from "../../src/location/providerRateLimit.js";
+
+test("nearby provider limits exclude TomTom for searches within the closest kilometre", () => {
+  const service = {
+    defaultRadiusMeters: 1000,
+    providerStatuses: [
+      { id: "geoapify", configured: true },
+      { id: "tomtom", configured: true }
+    ]
+  };
+  assert.deepEqual(nearbyProviderCandidates(service, 500), ["geoapify"]);
+  assert.deepEqual(nearbyProviderCandidates(service, 1000), ["geoapify"]);
+  assert.deepEqual(nearbyProviderCandidates(service, 2000), ["geoapify", "tomtom"]);
+});
 
 test("nearby limits use all fallback providers and are shared across API routes", async () => {
   const app = express();

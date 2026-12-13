@@ -59,7 +59,7 @@ test("Geoapify nearby requests use provider lon,lat order and normalize/sort val
   assert.ok(result.results[0].distanceMeters > 0);
 });
 
-test("nearby results merge configured free providers and identify the source of each listing", async () => {
+test("nearby results use TomTom only for the farther group and identify each source", async () => {
   const calls = [];
   const engine = new PlacesEngine({
     config: config({ tomtomApiKey: "tomtom-test-key" }),
@@ -82,7 +82,7 @@ test("nearby results merge configured free providers and identify the source of 
           {
             id: "tom-local",
             poi: { name: "Local Petrol Station" },
-            position: { lat: 13.451, lon: -16.58 },
+            position: { lat: 13.46, lon: -16.58 },
             address: { freeformAddress: "Busumbala" }
           },
           {
@@ -98,19 +98,73 @@ test("nearby results merge configured free providers and identify the source of 
     latitude: 13.45,
     longitude: -16.58,
     category: "fuel",
-    radiusMeters: 1000
+    radiusMeters: 2000
   });
 
   assert.deepEqual(calls, ["api.geoapify.com", "api.tomtom.com"]);
   assert.deepEqual(result.providers.map(({ id }) => id), ["geoapify", "tomtom"]);
   assert.deepEqual(result.results.map(({ name }) => name), ["Busumbala Fuel", "Local Petrol Station"]);
-  assert.deepEqual(result.results[0].providers, ["geoapify", "tomtom"]);
+  assert.deepEqual(result.results[0].providers, ["geoapify"]);
   assert.equal(result.results[1].provider, "tomtom");
-  assert.ok(result.results.every(({ distanceMeters }) => distanceMeters <= 1000));
+  assert.ok(result.results.find(({ provider }) => provider === "tomtom").distanceMeters > 1000);
+  assert.ok(result.results.every(({ distanceMeters }) => distanceMeters <= 2000));
 });
 
-test("Google Places is not called when configured free providers return any nearby results", async () => {
-  let googleCalls = 0;
+test("TomTom is not queried or used as a source within the closest kilometre", async () => {
+  const calls = [];
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    fetchImpl: async (url) => {
+      const requestUrl = new URL(url);
+      calls.push(requestUrl.hostname);
+      if (requestUrl.hostname === "api.geoapify.com") {
+        return Response.json({ features: [geoFeature({ latitude: 13.4501 })] });
+      }
+      return Response.json({
+        results: [{
+          id: "tom-close",
+          poi: { name: "TomTom close result" },
+          position: { lat: 13.4502, lon: -16.58 }
+        }]
+      });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 1000
+  });
+
+  assert.deepEqual(calls, ["api.geoapify.com"]);
+  assert.deepEqual(result.results.map(({ name }) => name), ["Test Fuel"]);
+});
+
+test("TomTom alone cannot answer a close-range search", async () => {
+  let requests = 0;
+  const engine = new PlacesEngine({
+    config: config({ geoapifyApiKey: "", tomtomApiKey: "tomtom-test-key" }),
+    fetchImpl: async () => {
+      requests++;
+      return Response.json({ results: [] });
+    }
+  });
+
+  await assert.rejects(
+    engine.searchNearby({
+      latitude: 13.45,
+      longitude: -16.58,
+      category: "fuel",
+      radiusMeters: 1000
+    }),
+    { code: "NEARBY_SEARCH_UNCONFIGURED" }
+  );
+  assert.equal(requests, 0);
+});
+
+test("Google Places searches the closest kilometre while configured map providers cover the selected radius", async () => {
+  let googleRadius;
+  let geoapifyRadius;
   const engine = new PlacesEngine({
     config: config({
       googlePlacesEnabled: true,
@@ -118,22 +172,97 @@ test("Google Places is not called when configured free providers return any near
     }),
     googlePlaces: {
       configured: true,
-      async searchNearby() {
-        googleCalls++;
-        return { results: [] };
+      async searchNearby(input) {
+        googleRadius = input.radiusMeters;
+        return {
+          results: [{
+            name: "Google Close Fuel",
+            category: "Fuel station",
+            distanceMeters: 250,
+            coordinates: { latitude: 13.45225, longitude: -16.58 },
+            googleMapsUri: "https://maps.google.test/place",
+            directionsUrl: "https://maps.google.test/directions"
+          }]
+        };
       }
     },
-    fetchImpl: async () => Response.json({
-      features: [geoFeature()]
-    })
+    fetchImpl: async (url) => {
+      geoapifyRadius = Number(new URL(url).searchParams.get("filter").split(",")[2]);
+      return Response.json({
+        features: [
+          geoFeature({ name: "Geoapify Close Fuel", latitude: 13.4501 }),
+          geoFeature({ id: "geo-far", name: "Geoapify Far Fuel", latitude: 13.47 })
+        ]
+      });
+    }
   });
-  await engine.searchNearby({
+  const result = await engine.searchNearby({
     latitude: 13.45,
     longitude: -16.58,
     category: "fuel",
-    radiusMeters: 1000
+    radiusMeters: 5000
   });
-  assert.equal(googleCalls, 0);
+
+  assert.equal(googleRadius, 1000);
+  assert.equal(geoapifyRadius, 5000);
+  assert.deepEqual(result.providers.map(({ id }) => id), ["google_places", "geoapify"]);
+  assert.deepEqual(result.results.map(({ name }) => name), [
+    "Geoapify Close Fuel",
+    "Google Close Fuel",
+    "Geoapify Far Fuel"
+  ]);
+  assert.deepEqual(result.results[1].providers, ["google_places"]);
+});
+
+test("wide nearby searches prioritize close results and reserve a small farther group", async () => {
+  const closeFeatures = Array.from({ length: 17 }, (_, index) =>
+    geoFeature({
+      id: `close-${index}`,
+      name: `Close Place ${index}`,
+      latitude: 13.45 + ((index + 1) * 35) / 111_000
+    })
+  );
+  const fartherFeatures = Array.from({ length: 10 }, (_, index) =>
+    geoFeature({
+      id: `far-${index}`,
+      name: `Far Place ${index}`,
+      latitude: 13.45 + (1200 + index * 250) / 111_000
+    })
+  );
+  const engine = new PlacesEngine({
+    config: config(),
+    fetchImpl: async (url) => {
+      assert.equal(new URL(url).searchParams.get("limit"), "50");
+      return Response.json({ features: [...closeFeatures, ...fartherFeatures] });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 5000
+  });
+  assert.equal(result.results.length, 20);
+  assert.equal(result.results.filter(({ distanceMeters }) => distanceMeters <= 1000).length, 14);
+  assert.equal(result.results.filter(({ distanceMeters }) => distanceMeters > 1000).length, 6);
+});
+
+test("nearby results disclose provider failures when another provider returns partial data", async () => {
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    fetchImpl: async (url) => {
+      if (new URL(url).hostname === "api.tomtom.com") throw new Error("temporary provider outage");
+      return Response.json({ features: [geoFeature()] });
+    }
+  });
+  const result = await engine.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    category: "fuel",
+    radiusMeters: 2000
+  });
+  assert.deepEqual(result.unavailableProviders, ["tomtom"]);
+  assert.equal(result.results.length, 1);
 });
 
 test("Geoapify removes duplicate listings with different IDs at the same named location", async () => {
@@ -195,7 +324,7 @@ test("Geoapify quota errors fall through to TomTom and cool down Geoapify", asyn
         results: [{
           id: "tom-1",
           poi: { name: "TomTom Fuel" },
-          position: { lat: 13.45, lon: -16.58 },
+          position: { lat: Number(parsed.searchParams.get("lat")) + 0.012, lon: -16.58 },
           address: { freeformAddress: "Test Road" }
         }]
       });
@@ -242,7 +371,7 @@ test("Geoapify server errors and timeouts fall through to TomTom", async () => {
           results: [{
             id: "tom-1",
             poi: { name: "TomTom Fuel" },
-            position: { lat: 13.45, lon: -16.58 }
+            position: { lat: 13.462, lon: -16.58 }
           }]
         });
       }
@@ -281,7 +410,7 @@ test("a shared quota exhaustion skips the provider and falls back without an HTT
         results: [{
           id: "tom-1",
           poi: { name: "TomTom Fuel" },
-          position: { lat: 13.45, lon: -16.58 }
+          position: { lat: 13.462, lon: -16.58 }
         }]
       });
     }
@@ -318,11 +447,11 @@ test("fallback providers keep the user's selected radius after an empty primary 
     latitude: 13.45,
     longitude: -16.58,
     category: "fuel",
-    radiusMeters: 500
+    radiusMeters: 2000
   });
   assert.equal(result.provider, "tomtom");
-  assert.equal(result.radiusMeters, 500);
-  assert.equal(tomtomRadius, 500);
+  assert.equal(result.radiusMeters, 2000);
+  assert.equal(tomtomRadius, 2000);
 });
 
 test("unconfigured providers are skipped and missing provider keys fail explicitly", async () => {
@@ -579,7 +708,7 @@ test("reverse-geocode cache does not merge nearby precise fixes", async () => {
   assert.equal(calls, 2);
 });
 
-test("provider URLs use approved hosts, bounded timeout, and response cache", async () => {
+test("provider URLs use approved hosts and every nearby lookup makes a fresh request", async () => {
   let calls = 0;
   const engine = new PlacesEngine({
     config: config(),
@@ -594,7 +723,7 @@ test("provider URLs use approved hosts, bounded timeout, and response cache", as
   const input = { latitude: 13.45, longitude: -16.58, category: "fuel", radiusMeters: 2000 };
   await engine.searchNearby(input);
   await engine.searchNearby(input);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test("nearby cache distinguishes coordinates to within a metre", async () => {

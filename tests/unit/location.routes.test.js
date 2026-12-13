@@ -4,9 +4,8 @@ import express from "express";
 import test from "node:test";
 import { createLocationRouter } from "../../src/api/routes/location.routes.js";
 import { createErrorHandler } from "../../src/core/middleware/errorHandler.js";
-import { NearbyResearchCache } from "../../src/location/NearbyResearchCache.js";
 
-async function withServer({ weather, geocoder, places, nearbyCache, userId = "user-1" }, run) {
+async function withServer({ weather, geocoder, places, userId = "user-1" }, run) {
   const app = express();
   app.use(express.json());
   app.use("/api/v1/location", createLocationRouter({
@@ -16,8 +15,7 @@ async function withServer({ weather, geocoder, places, nearbyCache, userId = "us
     },
     resolveWeather: () => weather,
     resolveGeocoder: () => geocoder,
-    resolvePlaces: () => places,
-    resolveNearbyCache: () => nearbyCache
+    resolvePlaces: () => places
   }));
   app.use(createErrorHandler({ isProduction: true }));
   const server = app.listen(0);
@@ -245,44 +243,32 @@ test("nearby route accepts only supported categories and bounded radii", async (
   });
 });
 
-test("generic surroundings research is cached per account and can be cleared", async () => {
-  const nearbyCache = new NearbyResearchCache();
+test("nearby route does not persist live results for later reuse", async () => {
   const timestamp = new Date().toISOString();
-  const result = {
-    provider: "openstreetmap",
-    category: "Nearby places",
-    radiusMeters: 5000,
-    retrievedAt: timestamp,
-    results: [{ name: "Market" }],
-    attribution: "© OpenStreetMap contributors",
-    attributionUrl: "https://www.openstreetmap.org/copyright"
+  let calls = 0;
+  const places = {
+    async searchNearby() {
+      calls++;
+      return { provider: "geoapify", category: "Nearby places", radiusMeters: 5000, retrievedAt: timestamp, results: [] };
+    }
   };
-  const places = { async searchNearby() { return result; } };
   const location = { latitude: 14.72, longitude: -17.47, accuracy: 18, timestamp };
 
-  await withServer({ places, nearbyCache }, async ({ baseUrl }) => {
-    const response = await post(`${baseUrl}/nearby`, {
+  await withServer({ places }, async ({ baseUrl }) => {
+    const requestBody = {
       ...location,
       category: "places",
       radiusMeters: 5000,
       remember: true
-    });
-    assert.equal(response.status, 200);
-    assert.equal(nearbyCache.get({
-      userId: "user-1",
-      location,
-      category: "places",
-      radiusMeters: 5000
-    }), result);
+    };
+    const first = await post(`${baseUrl}/nearby`, requestBody);
+    const second = await post(`${baseUrl}/nearby`, requestBody);
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    assert.equal(calls, 2);
 
     const cleared = await fetch(`${baseUrl}/nearby-context`, { method: "DELETE" });
-    assert.deepEqual((await cleared.json()).data, { cleared: true });
-    assert.equal(nearbyCache.get({
-      userId: "user-1",
-      location,
-      category: "places",
-      radiusMeters: 5000
-    }), null);
+    assert.deepEqual((await cleared.json()).data, { cleared: false });
   });
 });
 

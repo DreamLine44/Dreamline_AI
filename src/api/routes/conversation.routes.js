@@ -538,6 +538,15 @@ function locationProviderLabel(provider) {
   })[provider] ?? "the configured location provider";
 }
 
+function webSearchProviderLabel(provider) {
+  return ({
+    tavily: "Tavily",
+    exa: "Exa",
+    brave: "Brave Search",
+    duckduckgo: "DuckDuckGo"
+  })[provider] ?? provider ?? "web search";
+}
+
 function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, weather, includeCoordinates = false) {
   if (!location) return messages;
   const locationArea = locationDetails?.providerMatches?.length > 1
@@ -756,16 +765,8 @@ async function resolveLocationDetails(resolver, req, location) {
   return result;
 }
 
-async function resolveNearbyPlaces(resolver, cacheResolver, req, location, category, signal) {
+async function resolveNearbyPlaces(resolver, req, location, category, signal) {
   const radiusMeters = CHAT_NEARBY_RADIUS_METERS;
-  const cache = cacheResolver(req);
-  const cached = req.body?.reuseNearbyContext === true && cache?.get({
-    userId: req.auth.userId,
-    location,
-    category,
-    radiusMeters
-  });
-  if (cached) return cached;
 
   const service = resolver(req);
   if (typeof service?.searchNearby !== "function") {
@@ -792,21 +793,51 @@ function formatPlaceDistance(distanceMeters) {
     : `${(distanceMeters / 1000).toFixed(1)} km`;
 }
 
-function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
+function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage, { webResearch, locationArea } = {}) {
   const retrievedAt = nearbyPlaces.retrievedAt ?? new Date().toISOString();
   const provider = nearbyPlaces.provider ?? "unknown";
   const providerName = locationProviderLabel(provider);
-  const sources = nearbyPlaces.results.slice(0, 5).map((place) => ({
+  const spanish = responseLanguage === "es-ES";
+  const placeSources = nearbyPlaces.results.slice(0, 5).map((place) => ({
     title: place.name,
     url: place.googleMapsUri ?? place.openStreetMapUrl ?? place.directionsUrl,
     provider: place.provider ?? provider,
     retrievedAt
   }));
+  const webSources = (webResearch?.sources ?? []).slice(0, 5).map((source) => ({
+    title: source.title,
+    url: source.url,
+    provider: webResearch.provider,
+    retrievedAt: webResearch.retrievedAt,
+    ...(source.publishedAt ? { publishedAt: source.publishedAt } : {})
+  }));
+  const webProviderName = webSearchProviderLabel(webResearch?.provider);
+  const webArea = locationArea
+    ? spanish ? `cerca de ${locationArea}` : `near ${locationArea}`
+    : spanish ? "para la zona compartida" : "for the shared area";
+  const webEntries = (webResearch?.sources ?? []).slice(0, 5)
+    .map((source) => `- [${source.title}](${source.url})`)
+    .join("\n");
+  const webResearchText = webResearch
+    ? webEntries
+      ? spanish
+        ? `Menciones web actuales de ${webProviderName} ${webArea} (sin verificar en el mapa; se desconocen la distancia y disponibilidad actual):\n\n${webEntries}`
+        : `Live ${webProviderName} web mentions ${webArea} (not map-verified; distance and current availability are unknown):\n\n${webEntries}`
+      : spanish
+        ? `La búsqueda web actual de ${webProviderName} no encontró lugares utilizables ${webArea}; no se añadieron candidatos web.`
+        : `Live ${webProviderName} web search returned no usable listings ${webArea}; no web candidates were added.`
+    : "";
+  const sources = [...placeSources, ...webSources];
   const providerNames = [...new Set(
     (nearbyPlaces.providers ?? [{ id: provider }]).map(({ id }) => locationProviderLabel(id))
   )];
   const providerSummary = providerNames.join(", ") || providerName;
-  const spanish = responseLanguage === "es-ES";
+  const unavailableProviders = (nearbyPlaces.unavailableProviders ?? []).map(locationProviderLabel);
+  const partialNotice = unavailableProviders.length
+    ? spanish
+      ? `Algunas fuentes no respondieron: ${unavailableProviders.join(", ")}. Estos resultados son parciales.`
+      : `Some sources did not respond: ${unavailableProviders.join(", ")}. These results are partial.`
+    : "";
   const spanishCategories = {
     "Pharmacy": "farmacias",
     "Food": "restaurantes y cafeterías",
@@ -829,12 +860,13 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
 
   if (!nearbyPlaces.results.length) {
     return {
-      text: spanish
+      text: `${spanish
         ? `No encontré lugares mapeados de ${category} dentro de ${radius} de tu ubicación compartida. Los resultados de ${providerSummary} pueden estar incompletos; esto no confirma que no existan.`
-        : `I found no mapped ${category} listings within ${radius} of your shared location. ${providerSummary} results may be incomplete; this does not confirm that none exist.`,
+        : `I found no mapped ${category} listings within ${radius} of your shared location. ${providerSummary} results may be incomplete; this does not confirm that none exist.`}${partialNotice ? ` ${partialNotice}` : ""}${webResearchText ? `\n\n${webResearchText}` : ""}`,
       sources,
       transient: provider === "google_places",
-      provider
+      provider,
+      webResearchText
     };
   }
 
@@ -843,8 +875,22 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
     const categoryLabel = nearbyPlaces.category === "Nearby places" ? ` (${place.category})` : "";
     const mapUrl = place.googleMapsUri ?? place.openStreetMapUrl;
     const placeProvider = locationProviderLabel(place.provider ?? provider);
-    return `${index + 1}. **${place.name}**${categoryLabel} — ${formatPlaceDistance(place.distanceMeters)} ${spanish ? "de distancia en línea recta" : "away (straight-line distance)"}${address}\n   [${placeProvider}](${mapUrl})`;
+    return {
+      distanceMeters: place.distanceMeters,
+      text: `${index + 1}. **${place.name}**${categoryLabel} — ${formatPlaceDistance(place.distanceMeters)} ${spanish ? "de distancia en línea recta" : "away (straight-line distance)"}${address}\n   [${placeProvider}](${mapUrl})`
+    };
   });
+  const closeRadiusMeters = Math.min(1000, nearbyPlaces.radiusMeters);
+  const closestEntries = entries.filter(({ distanceMeters }) => distanceMeters <= closeRadiusMeters);
+  const fartherEntries = entries.filter(({ distanceMeters }) => distanceMeters > closeRadiusMeters);
+  const resultSections = [
+    closestEntries.length
+      ? `${spanish ? "Más cercanos (dentro de" : "Closest (within"} ${formatPlaceDistance(closeRadiusMeters)}):\n\n${closestEntries.map(({ text }) => text).join("\n\n")}`
+      : "",
+    fartherEntries.length
+      ? `${spanish ? "Más lejos (más de" : "Further away (beyond"} ${formatPlaceDistance(closeRadiusMeters)}):\n\n${fartherEntries.map(({ text }) => text).join("\n\n")}`
+      : ""
+  ].filter(Boolean);
   const accuracy = Math.round(location.accuracy);
   const disclaimer = spanish
     ? `Distancias aproximadas en línea recta desde la ubicación actual compartida (precisión indicada por el dispositivo: ±${accuracy} m); ordenadas de menor a mayor. Los datos de ${providerSummary} pueden estar incompletos o desactualizados y no confirman que un lugar siga funcionando o esté abierto.`
@@ -856,10 +902,11 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage) {
   ).filter(Boolean);
 
   return {
-    text: `${spanish ? "Lugares mapeados" : "Mapped"} ${category} ${spanish ? `dentro de ${radius} (consulta ${retrievedAt} UTC)` : `within ${radius} (lookup ${retrievedAt} UTC)`}:\n\n${entries.join("\n\n")}\n\n${disclaimer}\n\n${attributionLinks.length ? attributionLinks.join(" · ") : `[${attribution}](${attributionUrl})`}`,
+    text: `${spanish ? "Lugares mapeados" : "Mapped"} ${category} ${spanish ? `dentro de ${radius} (consulta ${retrievedAt} UTC)` : `within ${radius} (lookup ${retrievedAt} UTC)`}:\n\n${resultSections.join("\n\n")}\n\n${partialNotice ? `${partialNotice}\n\n` : ""}${disclaimer}\n\n${attributionLinks.length ? attributionLinks.join(" · ") : `[${attribution}](${attributionUrl})`}${webResearchText ? `\n\n${webResearchText}` : ""}`,
     sources,
     transient: provider === "google_places",
-    provider
+    provider,
+    webResearchText
   };
 }
 
@@ -925,9 +972,13 @@ function persistedNearbyResponse(response) {
   if (response.provider !== "google_places") {
     return { text: response.text, sources: response.sources };
   }
+  const webSources = response.sources.filter((source) => source.provider !== "google_places");
   return {
-    text: "The Google Maps nearby lookup was performed live; its result data is not saved in conversation history. Ask again to refresh it.",
-    sources: []
+    text: [
+      response.webResearchText,
+      "The Google Maps nearby lookup was performed live; its result data is not saved in conversation history. Ask again to refresh it."
+    ].filter(Boolean).join("\n\n"),
+    sources: webSources
   };
 }
 
@@ -1171,7 +1222,6 @@ export function createConversationRouter({
   resolveResearch = (req) => req.app.locals.internetIntelligence,
   resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
   resolvePlaces = (req) => req.app.locals.nearbyPlaces,
-  resolveNearbyCache = (req) => req.app.locals.nearbyResearchCache,
   resolveWeather = (req) => req.app.locals.openWeather,
   resolveAi = (req) => req.app.locals.ai?.service
 } = {}) {
@@ -1184,7 +1234,7 @@ export function createConversationRouter({
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
   const nearbyRateLimit = createProviderAwareLocationLimiter({
-    resolveProvider: (req) => nearbyProviderCandidates(resolvePlaces(req))
+    resolveProvider: (req) => nearbyProviderCandidates(resolvePlaces(req), CHAT_NEARBY_RADIUS_METERS)
   });
   const weatherRateLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
@@ -1427,7 +1477,7 @@ export function createConversationRouter({
       const researchMode = resolveResearchMode(content, requestedResearchMode);
       const needsLocation = requiresLocationContext(content);
       const nearbyCategory = requestedNearbyCategory(content);
-      const shouldResearch = researchRequested && !nearbyCategory && !requiresLocationArea(content) &&
+      const shouldResearch = researchRequested && !requiresLocationArea(content) &&
         !requiresDeviceMovementContext(content) && (!needsLocation || Boolean(locationContext)) &&
         !(requiresLocalWeather(content) && requestedResearchMode === "auto" && !researchProvider) &&
         shouldPerformResearch(content, researchMode, requestedResearchMode, researchProvider);
@@ -1508,10 +1558,21 @@ export function createConversationRouter({
         return;
       }
       const nearbyPlaces = locationContext && nearbyCategory
-        ? await resolveNearbyPlaces(resolvePlaces, resolveNearbyCache, req, locationContext, nearbyCategory, scope.signal)
+        ? await resolveNearbyPlaces(resolvePlaces, req, locationContext, nearbyCategory, scope.signal)
+        : undefined;
+      const nearbyWebResearch = nearbyCategory && shouldResearch && researchMode === "search"
+        ? await performResearch(researchService, {
+          mode: "search",
+          query: researchQuery(turn.messages, locationArea),
+          signal: scope.signal,
+          providerId: researchProvider
+        })
         : undefined;
       if (nearbyPlaces) {
-        const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
+        const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage, {
+          webResearch: nearbyWebResearch,
+          locationArea
+        });
         const persistedResponse = persistedNearbyResponse(response);
         const savedAssistant = await saveAssistant(store, req, req.params.id, persistedResponse.text, persistedResponse.sources);
         if (!res.destroyed) {
@@ -1598,7 +1659,7 @@ export function createConversationRouter({
       const researchMode = resolveResearchMode(content, requestedResearchMode);
       const needsLocation = requiresLocationContext(content);
       const nearbyCategory = requestedNearbyCategory(content);
-      const shouldResearch = researchRequested && !nearbyCategory && !requiresLocationArea(content) &&
+      const shouldResearch = researchRequested && !requiresLocationArea(content) &&
         !requiresDeviceMovementContext(content) && (!needsLocation || Boolean(locationContext)) &&
         !(requiresLocalWeather(content) && requestedResearchMode === "auto" && !researchProvider) &&
         shouldPerformResearch(content, researchMode, requestedResearchMode, researchProvider);
@@ -1689,10 +1750,21 @@ export function createConversationRouter({
         return;
       }
       const nearbyPlaces = locationContext && nearbyCategory
-        ? await resolveNearbyPlaces(resolvePlaces, resolveNearbyCache, req, locationContext, nearbyCategory, scope.signal)
+        ? await resolveNearbyPlaces(resolvePlaces, req, locationContext, nearbyCategory, scope.signal)
+        : undefined;
+      const nearbyWebResearch = nearbyCategory && shouldResearch && researchMode === "search"
+        ? await performResearch(researchService, {
+          mode: "search",
+          query: researchQuery(turn.messages, locationArea),
+          signal: scope.signal,
+          providerId: researchProvider
+        })
         : undefined;
       if (nearbyPlaces) {
-        const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage);
+        const response = nearbyPlacesResponse(nearbyPlaces, locationContext, responseLanguage, {
+          webResearch: nearbyWebResearch,
+          locationArea
+        });
         const persistedResponse = persistedNearbyResponse(response);
         const savedAssistant = await saveAssistant(store, req, req.params.id, persistedResponse.text, persistedResponse.sources);
         if (!res.destroyed && !res.writableEnded) {

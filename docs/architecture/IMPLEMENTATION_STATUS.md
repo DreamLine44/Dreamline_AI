@@ -88,8 +88,9 @@ _Implementation notes reconciled during the provider-wiring audit._
   100 m grid); a separately disclosed opt-in can send unrounded coordinates for the best available
   address. Configured Geoapify, LocationIQ, and TomTom services are tried in order, with incomplete
   precise results and provider failures falling through; 401/403/429 provider errors trigger a
-  five-minute in-process cooldown. Requests use a five-second per-provider timeout, twelve-second
-  total budget, and bounded in-memory TTL cache. Location-dependent web research requires the user
+  five-minute in-process cooldown. Requests use a five-second per-provider timeout and a twelve-second
+  total budget. Nearby POI searches always call configured live providers and are not cached;
+  reverse-geocoding has a separate bounded TTL cache. Location-dependent web research requires the user
   to share a fresh
   device location and enable research; it reverse-geocodes before searching and uses only the
   resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
@@ -98,12 +99,15 @@ _Implementation notes reconciled during the provider-wiring audit._
   approximate area. The result is not independently verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
-  provider. Generic “what places are nearby/around me?” requests and specific categories use the
-  configured Geoapify, explicitly entitled LocationIQ, and TomTom providers; listings are merged,
-  normalized, deduplicated and sorted by Haversine distance. Missing keys are skipped, and empty
-  results preserve the user-selected radius. Optional Google Places is queried only when the other
-  configured providers return no listings. Results are bounded to 5 km and cached for a configurable
-  60 seconds by default.
+  provider. Generic “what places are nearby/around me?” requests and specific categories use Google
+  Places (New) within the closest kilometre only when explicitly enabled, plus configured Geoapify
+  and explicitly entitled LocationIQ across the selected radius. TomTom is queried only for searches
+  beyond 1 km, and its results in the closest kilometre are excluded. Listings are
+  merged, normalized, deduplicated and sorted by Haversine distance. Wide-radius searches prioritize
+  up to fourteen close results and reserve up to six for farther results; unused farther slots go to
+  closer results. Missing keys are skipped, failed sources are disclosed, and empty results preserve
+  the selected radius. Every nearby lookup makes a fresh request to each configured provider that is
+  not quota-limited or in cooldown; unavailable sources are disclosed instead of replaced with samples.
   Per-account hourly caps use the
   strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
   replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across
@@ -118,24 +122,22 @@ _Implementation notes reconciled during the provider-wiring audit._
   still be derived from OpenStreetMap; provider coverage is not exhaustive and opening status is not
   verified. Local weather uses keyless Open-Meteo by default.
   An additional, off-by-default surroundings option requires explicit continuous location-sharing
-  consent. While tracking is active, it searches generic mapped places within 5 km at most once per
-  15 minutes; only fresh fixes at ±100 m or better are sent. The bounded result cache is in process
-  memory, per account, expires after 10 minutes, is never written to MongoDB, and is cleared when
-  the user turns the option off or forgets location. It may answer a subsequent generic nearby chat
-  question without another map-provider request only while automatic research remains enabled for
-  that request; with it off, chat performs a fresh lookup. Category-specific questions still run
-  their own lookup. Public map results remain incomplete and are not an exhaustive account of the
-  area. Nearby cache TTL is one minute by default; the separate, explicitly enabled automatic
-  surroundings cache can retain generic results for up to ten minutes, only while the user setting
-  remains enabled. LocationIQ nearby is an explicit opt-in and its account-specific entitlement
-  remains the source of truth.
+  consent. While tracking is active, it makes a fresh generic mapped-place search within 5 km at
+  most once per 15 minutes; only fresh fixes at ±100 m or better are sent. The recent snapshot is
+  held in frontend memory for display only and is never reused to answer a chat query. Every new
+  nearby chat question triggers a new live map-provider lookup. If the user also explicitly enables
+  web research for that message, configured Tavily, Exa, Brave, or DuckDuckGo search may add a
+  separate list of web mentions, with no claimed map position, distance, or current availability.
+  Public map results remain incomplete and are not an exhaustive account of the area. LocationIQ
+  nearby is an explicit opt-in and its account-specific entitlement remains the source of truth.
   OpenWeather is selected only when `OPENWEATHER_ENABLED=true` and `OPENWEATHER_API_KEY` is
   configured; it falls back to Open-Meteo on provider failure. Weather results carry provider
   observation time separately from retrieval time and are limited to ten chat checks per user per
   hour.
-  Weather, nearby, and geocoder calls are tested with mocked responses; no live provider call has
-  been made. Provider quotas, key permissions, data coverage, and billing controls are not verified
-  against the user's accounts.
+  Provider adapters are tested with isolated mocked responses; tests do not make real device or
+  billable provider calls. Configured production nearby requests use provider HTTP APIs directly.
+  Provider quotas, key permissions, data coverage, and billing controls are not verified against the
+  user's accounts.
 - **Browser voice (web capability only)**: browser speech recognition supports English/Spanish
   dictation, transcript review, and explicitly opted-in auto-send through the same authenticated
   conversation pipeline. On-device recognition is gated on browser `processLocally` and a ready

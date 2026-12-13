@@ -20,8 +20,7 @@ export function createLocationRouter({
   authenticate = requireAuth,
   resolveWeather = (req) => req.app.locals.openWeather,
   resolveGeocoder = (req) => req.app.locals.reverseGeocoder,
-  resolvePlaces = (req) => req.app.locals.nearbyPlaces,
-  resolveNearbyCache = (req) => req.app.locals.nearbyResearchCache
+  resolvePlaces = (req) => req.app.locals.nearbyPlaces
 } = {}) {
   const router = Router();
   const weatherLimit = createRateLimiter({
@@ -31,7 +30,10 @@ export function createLocationRouter({
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
   const placesLimit = createProviderAwareLocationLimiter({
-    resolveProvider: (req) => nearbyProviderCandidates(resolvePlaces(req))
+    resolveProvider: (req) => {
+      const service = resolvePlaces(req);
+      return nearbyProviderCandidates(service, req.body?.radiusMeters);
+    }
   });
   const geocodeLimit = createProviderAwareLocationLimiter({
     resolveProvider: (req) => reverseGeocodeProviderCandidates(resolveGeocoder(req))
@@ -171,12 +173,6 @@ export function createLocationRouter({
 
       const service = resolvePlaces(req);
       if (!service) throw new AppError("Nearby places are not available.", 503, "NEARBY_SEARCH_UNAVAILABLE");
-      const location = {
-        latitude: body.latitude,
-        longitude: body.longitude,
-        accuracy: body.accuracy,
-        timestamp: new Date(body.timestamp).toISOString()
-      };
       const result = await service.searchNearby({
         latitude: body.latitude,
         longitude: body.longitude,
@@ -185,9 +181,6 @@ export function createLocationRouter({
         signal: scope.signal
       });
       if (scope.signal.aborted || res.destroyed) return;
-      if (body.remember === true && result.provider !== "google_places") {
-        resolveNearbyCache(req)?.store({ userId: req.auth.userId, location, result });
-      }
       res.status(200).json({ success: true, data: result });
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
@@ -197,8 +190,7 @@ export function createLocationRouter({
   }));
 
   router.delete("/nearby-context", authenticate, (req, res) => {
-    const cleared = resolveNearbyCache(req)?.clear(req.auth.userId) ?? false;
-    res.status(200).json({ success: true, data: { cleared } });
+    res.status(200).json({ success: true, data: { cleared: false } });
   });
 
   return router;

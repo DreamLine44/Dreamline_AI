@@ -67,6 +67,12 @@ a conversational companion combined with an authorized tool-using assistant.
   messages does not consume this quota. API providers are included only when their server-side keys
   are set. Search queries and up to two recent user messages are sent to whichever provider is tried;
   configured providers may consume credits or incur charges according to their account terms.
+  When web research is explicitly requested for a nearby-place question, map-provider results remain
+  the only distance-verified listings; live web mentions appear separately with distance and current
+  availability marked unverified.
+  When web research is explicitly requested for a nearby-place question, map-provider results remain
+  the only distance-verified listings; live web mentions appear separately with distance and current
+  availability marked unverified.
 - **On-demand website extraction**: signed-in users can request one public HTTPS page as bounded
   Markdown through Firecrawl or Jina Reader. Provider errors fail over to another configured
   extractor. Extracted content is untrusted and is not automatically sent to the chat model.
@@ -193,14 +199,14 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/location/weather` - fetch current weather for coordinates explicitly shared by
   the signed-in user; Open-Meteo is the free default, with OpenWeather opt-in via
   `OPENWEATHER_ENABLED=true` and its key, and Open-Meteo used as fallback
-- `POST /api/v1/location/nearby` - search supported nearby categories using an explicitly shared
+- `POST /api/v1/location/nearby` - perform a fresh live search of supported nearby categories using an explicitly shared
   device fix, accuracy, and timestamp; requires a fix no older than two minutes and no worse than
   ±100 m; tries configured Geoapify, explicitly entitled LocationIQ, TomTom, then optional Google
-  Places. Every provider is constrained to the radius selected by the user; use a wider radius to
-  search farther. Set `remember: true` only for the explicit
-  automatic-surroundings option; its generic results are cached per account in process memory for
-  at most 10 minutes. Provider data may be incomplete or outdated.
-- `DELETE /api/v1/location/nearby-context` - clear the signed-in user's temporary surroundings cache
+  Places. Every configured provider is queried for each request, subject to quota and failure
+  cooldowns. Results are not cached; the legacy `remember` input is ignored. Every provider is
+  constrained to the radius selected by the user; use a wider radius to search farther. Provider
+  data may be incomplete or outdated.
+- `DELETE /api/v1/location/nearby-context` - legacy compatibility endpoint; nearby results are not cached
 - `GET /api/v1/location/nearby-provider` - report the first configured nearby provider; never
   returns API key material
 - `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
@@ -250,15 +256,22 @@ Wi-Fi, cellular, and other permitted signals. DreamLine does not directly contro
 Wi-Fi access points, or expose router/device identifiers. Reported accuracy varies and does not
 guarantee a precise street address. The optional Google Maps directions link sends
 selected-place coordinates to Google only if clicked. Nearby searches send shared device coordinates
-to every configured Geoapify, entitled LocationIQ, and TomTom provider so their listings can be
-merged; optional Google Places receives coordinates only if those providers return no listings.
-A separate, off-by-default
-automatic-surroundings setting sends a fresh fix to the configured nearby provider while tracking
-is active; its bounded result cache stays in server process memory for at most ten minutes and can be
-cleared in the app. Browser location tracking uses `watchPosition` only after
-the user starts it on the Nearby page; it pauses when the tab is hidden and does not run in the
-background. Native location tracking is also subject to OS permission, background limits, and battery
-policy. The recent history is bounded, held in tab memory only, and can be deleted. No raw Wi-Fi
+to configured, eligible nearby providers. Google Places receives coordinates for a focused search
+within the closest kilometre only when explicitly enabled and may incur charges. TomTom is not
+queried for searches up to 1 km; for wider searches, its results are only included beyond 1 km.
+The Nearby page's **Open live map** button loads the map only after the user asks for it. It draws
+the current device fix and OS-reported accuracy circle. The map is a view, not the location service:
+tracking can continue with the map closed. It uses Esri imagery or OpenStreetMap streets and sends
+tile requests for the viewed area. Non-Google nearby results can be shown as map pins; Google Places
+results remain linked to Google Maps.
+A separate, off-by-default automatic-surroundings setting sends a fresh fix to the configured nearby
+provider while tracking is active; a recent snapshot is held in the app only and is never reused to
+answer a chat question. Browser location tracking pauses when the tab is hidden and cannot provide
+reliable closed-app background location. Native apps use the background-location plugin with a
+visible Android notification where permitted; OS battery policy or force-stop can still stop it.
+Movement sensors run only while tracking is active and supported; background movement may be
+estimated from location updates when the OS delivers them, while hardware-sensor delivery is
+OS-dependent. The recent history is bounded, held in tab memory only, and can be deleted. No raw Wi-Fi
 scan, BLE discovery, or network traffic access is implemented.
 An optional **Weather now** action makes a separate request only after the user clicks it.
 The server uses Open-Meteo by default, even if an OpenWeather key is present. OpenWeather is used
@@ -288,12 +301,19 @@ Wi-Fi, or cellular signals, and the app cannot force a more accurate fix.
 Nearby search merges results from configured providers: Geoapify, LocationIQ only when
 `LOCATIONIQ_NEARBY_ENABLED=true`, and TomTom. It skips unconfigured providers, validates and
 normalizes result coordinates, deduplicates cross-provider matches, and sorts by Haversine distance,
-returning at most twenty results within the selected radius. Optional Google Places is queried only
-when the other configured providers return no listings and may incur charges.
+returning at most twenty results within the selected radius. Every nearby lookup makes fresh requests
+to configured providers; normalized nearby results are not cached. Wide-radius searches prioritize up to
+fourteen results within 1 km and reserve at most six for farther distances; unused farther slots
+are filled with additional close results. It searches Google Places (New) only
+within the closest kilometre when it is explicitly enabled. Geoapify and explicitly entitled
+LocationIQ can provide results across the selected radius. TomTom is called only for radii greater
+than 1 km, and its listings within the closest kilometre are discarded so it cannot determine the
+closest places. Missing provider responses are identified. Google Places may incur charges and is
+governed by its monthly request cap.
 Each listing includes its actual provider and attribution; empty results mean “no mapped listings
 returned,” not proof that no place exists. Requests are bounded by five-second per-provider timeouts
-and a twelve-second total budget. Successful and empty normalized results are cached in bounded
-server memory for 60 seconds by default. Per-account hourly limits are shared across location and
+and a twelve-second total budget. Reverse-geocoding results retain their separate short-lived cache.
+Per-account hourly limits are shared across location and
 chat routes within one server process and use the strictest cap among configured fallback providers.
 They do not coordinate across Railway replicas or protect the provider's shared project quota;
 provider dashboards remain authoritative for global quotas.
@@ -356,19 +376,33 @@ cap is deliberately below the published free quota but should still be matched t
 dashboard and any other use of that key.
 
 On the Nearby page, **Automatically research surroundings** is off by default and requires
-**Include location in every chat** to be enabled first. While location tracking is active, it requests
+**Keep location tracking active** to be enabled first. While location tracking is active, it requests
 a generic mapped-place search within 5 km no more than once every 15 minutes, and only for a fresh
-device fix accurate to ±100 m or better. Results are shown in the app, expire after 10 minutes, and
-can be reused for a generic nearby chat question when the account and current fix still match.
-Chat reuses that cache only when the automatic-research option is still enabled for the current
-request; with it off, nearby questions perform a fresh provider lookup. Turning the option off or
-choosing **Forget location & history** clears the temporary server cache.
+device fix accurate to ±100 m or better. Results are shown in the app for up to 10 minutes, but are
+never reused to answer a chat question; every new nearby chat query makes a fresh provider request.
 This is a bounded map lookup, not exhaustive environmental surveillance; Wi-Fi and Bluetooth scans
 remain unavailable.
 
-Google Places (New) remains a final, optional fallback only when both `GOOGLE_PLACES_ENABLED=true`
-and `GOOGLE_PLACES_API_KEY` are configured. It is not part of the free-only waterfall and may incur
-charges. Google receives the user's device coordinates when its search is attempted. Check
+Google Places (New) is an optional close-range source only when both `GOOGLE_PLACES_ENABLED=true`
+and `GOOGLE_PLACES_API_KEY` are configured. In the backend environment (local
+`.env.development.local`/`.env.local` or your production host's environment settings), set:
+
+```env
+GOOGLE_PLACES_ENABLED=true
+GOOGLE_PLACES_API_KEY=your_server_side_key
+GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT=100
+```
+
+Replace `100` with the maximum number of requests you want this app to attempt in a month. Create a
+Google Cloud project, enable Places API (New), configure billing and a project quota, and restrict
+the key to Places API. Keep it on the backend, never in `VITE_*` or frontend files. Restart/redeploy
+the backend and check authenticated `GET /api/v1/location/providers` for `google_places` configured.
+A positive app cap is mandatory. The cap applies only to this app's requests, not other uses of the
+key.
+
+Google is not part of the free-only source set and may incur charges. It receives the user's device
+coordinates for each nearby search while enabled; its search radius is capped at 1 km, and the shared
+monthly app quota is checked before each request. Check
 `GET /api/v1/location/providers` to see configured providers and their order; the response never
 includes credentials.
 The API requires a Google Cloud project, Places API (New), billing, and may incur charges. Restrict
@@ -376,8 +410,9 @@ the key to Places API and your server, and set project quotas/budget alerts befo
 Check Google's [current pricing](https://mapsplatform.google.com/pricing/) and
 [Nearby Search documentation](https://developers.google.com/maps/documentation/places/web-service/nearby-search)
 first. Do not put this key in the frontend. Google listings are displayed live but are not stored in
-conversation history; after reload, the history shows a notice to run the lookup again. The app does
-not combine Google and OpenStreetMap business data in one result set.
+conversation history; after reload, the history shows a notice to run the lookup again. Each result
+keeps its provider attribution; Google listings link to Google Maps and are not drawn over the
+non-Google basemap.
 
 Nearby listings are ordered by approximate straight-line distance, not road or walking distance.
 Directions open Google Maps; tapping a link sends the selected place coordinates to Google.
@@ -389,7 +424,10 @@ outdated and do not prove a business is operating or open. Area lookup requires 
 use coarser two-decimal rounding (about 1 km).
 
 Chat requests for a specific nearby place use mapped results directly rather than asking a language
-model to invent or rank place names from general web snippets. If the device fix is stale or its
+model to invent or rank place names from general web snippets. If web research is explicitly enabled
+for that message, Tavily, Exa, or another configured search provider can add a separate list of web
+mentions; those mentions are not map-verified and have no verified distance or current availability,
+so they are never added as map pins. If the device fix is stale or its
 uncertainty exceeds ±100 m, the app explains the limitation and does not search. The compass/heading
 sensor is not needed to calculate nearby places; the app sorts mapped listings from the current
 coordinate fix. No location is requested unless the user chooses **Share location** or starts
