@@ -165,6 +165,120 @@ test("website extraction is authenticated, bounded to URL input, and returns pro
   });
 });
 
+test("job search fans out to configured providers and returns partial results with explicit gaps", async () => {
+  const calls = [];
+  const service = {
+    providerStatuses: [
+      { id: "tavily", name: "Tavily Search", configured: true },
+      { id: "exa", name: "Exa", configured: true },
+      { id: "brave", name: "Brave Search", configured: false }
+    ],
+    async webSearch(query, { signal, providerId }) {
+      calls.push({ query, providerId, signal });
+      if (providerId === "exa") {
+        const error = new Error("provider unavailable");
+        error.code = "EXA_TEMPORARY_FAILURE";
+        throw error;
+      }
+      return {
+        provider: providerId,
+        query,
+        sources: [{
+          title: "Customer support role",
+          url: "https://jobs.example/support",
+          content: "Employer: Example Co. Apply now. Contact jobs@example.com."
+        }]
+      };
+    }
+  };
+
+  await withServer({ service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/jobs`, { role: "Customer support", location: "Europe" });
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(({ query }) => query.includes('"Europe"')));
+    assert.ok(calls.every(({ query }) => query.includes('"Customer support"')));
+    assert.ok(calls.every(({ signal }) => signal instanceof AbortSignal));
+    assert.equal(data.opportunities.length, 1);
+    assert.equal(data.opportunities[0].recruitingStatus, "open_claimed");
+    assert.equal(data.opportunities[0].contacts.emails[0], "jobs@example.com");
+    assert.deepEqual(data.providers.map(({ id, status }) => [id, status]), [
+      ["tavily", "searched"],
+      ["exa", "failed"]
+    ]);
+    assert.match(data.notice, /not verified job offers/);
+  });
+});
+
+test("job search reads a bounded number of public pages for deeper contact and deadline details", async () => {
+  const reads = [];
+  const service = {
+    providerStatuses: [{ id: "tavily", name: "Tavily Search", configured: true }],
+    websiteExtractionStatuses: [{ id: "jina", name: "Jina Reader", configured: true }],
+    async webSearch() {
+      return {
+        sources: Array.from({ length: 5 }, (_, index) => ({
+          title: `Operations assistant ${index + 1}`,
+          url: `https://jobs.example/operations-${index + 1}`,
+          content: "Operations assistant role in Europe."
+        }))
+      };
+    },
+    async extractWebsite(url, options) {
+      reads.push({ url, options });
+      return {
+        provider: "jina",
+        source: { url, title: "Operations assistant at Example Group" },
+        content: "Employer: Example Group. Location: Europe. Applications open. Deadline: 30 July 2099. Contact hiring@example.com."
+      };
+    }
+  };
+
+  await withServer({ service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/jobs`, { role: "operations assistant", location: "Europe" });
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(reads.length, 3);
+    assert.equal(reads[0].options.providerId, "jina");
+    assert.equal(data.pageReads.attempted, 3);
+    assert.equal(data.pageReads.succeeded, 3);
+    assert.equal(data.opportunities[0].source.pageRead, true);
+    assert.equal(data.opportunities[0].deadline, "30 July 2099");
+    assert.deepEqual(data.opportunities[0].contacts.emails, ["hiring@example.com"]);
+    assert.equal(data.opportunities[3].source.pageRead, false);
+  });
+});
+
+test("job search validates scope and reports missing live search configuration", async () => {
+  await withServer({ service: { providerStatuses: [], async webSearch() {} } }, async ({ baseUrl }) => {
+    const invalid = await post(`${baseUrl}/jobs`, { role: "nurse", location: "The Gambia", extra: true });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error.code, "INVALID_JOB_SEARCH_INPUT");
+
+    const unavailable = await post(`${baseUrl}/jobs`, { role: "nurse", location: "The Gambia" });
+    assert.equal(unavailable.status, 503);
+    assert.equal((await unavailable.json()).error.code, "JOB_SEARCH_UNAVAILABLE");
+  });
+});
+
+test("job search fails explicitly when every configured provider fails", async () => {
+  const service = {
+    providerStatuses: [{ id: "tavily", name: "Tavily Search", configured: true }],
+    async webSearch() {
+      const error = new Error("provider unavailable");
+      error.code = "TAVILY_TEMPORARY_FAILURE";
+      throw error;
+    }
+  };
+
+  await withServer({ service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/jobs`, { role: "nurse", location: "The Gambia" });
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error.code, "JOB_SEARCH_PROVIDERS_FAILED");
+  });
+});
+
 test("research task route creates an idempotent task and returns the completed result", async () => {
   const store = new FakeResearchTaskStore();
   let createCount = 0;

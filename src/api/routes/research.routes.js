@@ -5,6 +5,8 @@ import { requireAuth } from "../../auth/auth.middleware.js";
 import { asyncHandler } from "../../core/middleware/asyncHandler.js";
 import { createRateLimiter } from "../../core/middleware/rateLimit.js";
 import { clientAbortScope } from "../../core/http/sse.js";
+import { logger } from "../../core/utils/logger.js";
+import { createJobSearchQuery, normalizeJobOpportunities } from "../../research/jobSearch.js";
 
 export function createResearchRouter({
   authenticate = requireAuth,
@@ -29,6 +31,12 @@ export function createResearchRouter({
     windowMs: 60 * 60 * 1000,
     limit: 5,
     message: "Website extraction is limited to 5 pages per hour to control provider usage.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
+  const jobSearchLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 3,
+    message: "Job search is limited to 3 searches per hour. Each search can use every configured web provider.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
 
@@ -73,6 +81,150 @@ export function createResearchRouter({
       if (!scope.signal.aborted && !res.destroyed) res.status(200).json({ success: true, data: result });
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
+    } finally {
+      scope.dispose();
+    }
+  }));
+
+  router.post("/jobs", jobSearchLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    for (const key of Object.keys(body)) {
+      if (!["role", "location"].includes(key)) {
+        throw new AppError(`Unknown job search field: ${key}.`, 400, "INVALID_JOB_SEARCH_INPUT");
+      }
+    }
+
+    const role = typeof body.role === "string" ? body.role.trim() : "";
+    const location = typeof body.location === "string" ? body.location.trim() : "";
+    if (!role || role.length > 160 || !location || location.length > 160) {
+      throw new AppError("Provide a job title or keywords and a country or region, each up to 160 characters.", 400, "INVALID_JOB_SEARCH_INPUT");
+    }
+
+    const service = resolveService(req);
+    const providers = service?.providerStatuses?.filter((provider) => provider.configured === true) ?? [];
+    if (typeof service?.webSearch !== "function" || !providers.length) {
+      throw new AppError("Live job search is unavailable. Configure at least one web search provider.", 503, "JOB_SEARCH_UNAVAILABLE");
+    }
+
+    const scope = clientAbortScope(req, res);
+    try {
+      const query = createJobSearchQuery(role, location);
+      let results;
+      try {
+        results = await Promise.all(providers.map(async (provider, rank) => {
+          try {
+            const result = await service.webSearch(query, { signal: scope.signal, providerId: provider.id });
+            return {
+              provider,
+              rank,
+              sources: Array.isArray(result?.sources) ? result.sources : [],
+              errorCode: null
+            };
+          } catch (error) {
+            if (scope.signal.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+            const errorCode = /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "WEB_SEARCH_FAILED";
+            logger.warn("job_search_provider_failed", { providerId: provider.id, errorCode });
+            return { provider, rank, sources: [], errorCode };
+          }
+        }));
+      } catch (error) {
+        if (scope.signal.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) return;
+        throw error;
+      }
+
+      if (scope.signal.aborted || res.destroyed) return;
+      const successful = results.filter((result) => !result.errorCode);
+      if (!successful.length) {
+        throw new AppError("Every configured web search provider failed. Check provider status or try again later.", 502, "JOB_SEARCH_PROVIDERS_FAILED", {
+          providers: results.map(({ provider, errorCode }) => ({ id: provider.id, name: provider.name, errorCode }))
+        });
+      }
+
+      const jinaAvailable = service.websiteExtractionStatuses?.some(
+        (provider) => provider.id === "jina" && provider.configured === true
+      );
+      const pageReads = { attempted: 0, succeeded: 0, provider: jinaAvailable ? "Jina Reader" : null };
+      const extractedContent = new Map();
+      if (jinaAvailable && typeof service.extractWebsite === "function") {
+        const uniqueSources = [];
+        const seenUrls = new Set();
+        for (const source of successful.flatMap(({ sources }) => sources)) {
+          if (typeof source?.url !== "string") continue;
+          try {
+            const url = new URL(source.url);
+            url.hash = "";
+            if (url.protocol !== "https:" || url.username || url.password || seenUrls.has(url.href)) continue;
+            seenUrls.add(url.href);
+            uniqueSources.push({ ...source, url: url.href });
+            if (uniqueSources.length === 3) break;
+          } catch {
+            continue;
+          }
+        }
+        pageReads.attempted = uniqueSources.length;
+        let reads;
+        try {
+          reads = await Promise.all(uniqueSources.map(async (source) => {
+            try {
+              const result = await service.extractWebsite(source.url, { signal: scope.signal, providerId: "jina" });
+              return { url: source.url, content: result.content, title: result.source?.title };
+            } catch (error) {
+              if (scope.signal.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+              const errorCode = /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "WEBSITE_EXTRACTION_FAILED";
+              logger.warn("job_search_page_read_failed", { providerId: "jina", errorCode });
+              return null;
+            }
+          }));
+        } catch (error) {
+          if (scope.signal.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) return;
+          throw error;
+        }
+        if (scope.signal.aborted || res.destroyed) return;
+        for (const read of reads) {
+          if (!read) continue;
+          pageReads.succeeded += 1;
+          extractedContent.set(read.url, read);
+        }
+      }
+
+      const opportunities = normalizeJobOpportunities(
+        successful.map(({ provider, rank, sources }) => ({
+          provider: provider.id,
+          rank,
+          sources: sources.map((source) => {
+            let url;
+            try {
+              url = new URL(source.url);
+              url.hash = "";
+            } catch {
+              return source;
+            }
+            const extracted = extractedContent.get(url.href);
+            return extracted
+              ? { ...source, title: extracted.title || source.title, content: extracted.content, pageRead: true }
+              : source;
+          })
+        })),
+        { role, location }
+      );
+      res.status(200).json({
+        success: true,
+        data: {
+          role,
+          location,
+          searchedAt: new Date().toISOString(),
+          pageReads,
+          opportunities,
+          providers: results.map(({ provider, sources, errorCode }) => ({
+            id: provider.id,
+            name: provider.name,
+            status: errorCode ? "failed" : "searched",
+            resultCount: sources.length,
+            ...(errorCode ? { errorCode } : {})
+          })),
+          notice: "These are live search leads, not verified job offers. Up to three public source pages may be read to find more details. Confirm the location, recruiting status, application link, contact details, salary and deadline on the source page. A source date is not necessarily the job posting date; missing details were not inferred."
+        }
+      });
     } finally {
       scope.dispose();
     }
