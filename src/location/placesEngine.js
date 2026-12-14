@@ -279,24 +279,9 @@ function locationFromParts(parts, { provider, precise, countryCode = null }) {
     ...(region ? { region } : {}),
     ...(country ? { country } : {}),
     ...(countryCode ? { countryCode } : {}),
-    attribution: provider === "geoapify"
-      ? "Powered by Geoapify"
-      : provider === "locationiq"
-        ? "Search by LocationIQ.com"
-        : "© TomTom",
-    attributionUrl: provider === "geoapify"
-      ? "https://www.geoapify.com/"
-      : provider === "locationiq"
-        ? "https://locationiq.com/"
-        : "https://www.tomtom.com/"
+    attribution: provider === "geoapify" ? "Powered by Geoapify" : "Search by LocationIQ.com",
+    attributionUrl: provider === "geoapify" ? "https://www.geoapify.com/" : "https://locationiq.com/"
   };
-}
-
-function areaSpecificity(result) {
-  return Number(Boolean(result.neighbourhood)) * 3
-    + Number(Boolean(result.locality)) * 2
-    + Number(Boolean(result.administrativeArea))
-    + Number(Boolean(result.region));
 }
 
 function normalizeGeoapifyLocation(payload, precise) {
@@ -325,21 +310,6 @@ function normalizeLocationIqLocation(payload, precise) {
     houseNumber: address.house_number,
     neighbourhood: address.neighbourhood || address.suburb || address.quarter || address.locality
   }, { provider: "locationiq", precise, countryCode: address.country_code?.toUpperCase?.() ?? null });
-}
-
-function normalizeTomTomLocation(payload, precise) {
-  const item = payload?.addresses?.[0];
-  const address = item?.address;
-  if (!address || typeof address !== "object") return null;
-  return locationFromParts({
-    locality: address.municipalitySubdivision || address.localName || address.municipality,
-    administrativeArea: address.countrySecondarySubdivision ?? address.countrySubdivisionName,
-    region: address.countrySubdivisionName ?? address.countrySubdivision,
-    country: address.country,
-    road: address.streetName,
-    houseNumber: address.streetNumber,
-    neighbourhood: address.municipalitySubdivision || address.localName
-  }, { provider: "tomtom", precise, countryCode: address.countryCode });
 }
 
 function mapHttpError(provider, status) {
@@ -395,9 +365,8 @@ export class PlacesEngine {
 
   #reverseProviders() {
     return [
-      ...(this.config.geoapifyApiKey ? ["geoapify"] : []),
       ...(this.config.locationIqApiKey ? ["locationiq"] : []),
-      ...(this.config.tomtomApiKey ? ["tomtom"] : [])
+      ...(this.config.geoapifyApiKey ? ["geoapify"] : [])
     ];
   }
 
@@ -437,13 +406,11 @@ export class PlacesEngine {
   }
 
   get reverseProviderStatuses() {
-    return ["geoapify", "locationiq", "tomtom"].map((id) => ({
+    return ["locationiq", "geoapify"].map((id) => ({
       id,
       configured: id === "geoapify"
         ? Boolean(this.config.geoapifyApiKey)
-        : id === "locationiq"
-          ? Boolean(this.config.locationIqApiKey)
-          : Boolean(this.config.tomtomApiKey)
+        : Boolean(this.config.locationIqApiKey)
     }));
   }
 
@@ -717,20 +684,6 @@ export class PlacesEngine {
     }), precise);
   }
 
-  async #reverseTomTom({ latitude, longitude, precise, signal, deadline }) {
-    const lookupLatitude = precise ? latitude : Number(latitude.toFixed(3));
-    const lookupLongitude = precise ? longitude : Number(longitude.toFixed(3));
-    const url = new URL(`/search/2/reverseGeocode/${lookupLatitude},${lookupLongitude}.json`, this.config.tomtomBaseUrl ?? "https://api.tomtom.com");
-    url.search = new URLSearchParams({
-      key: this.config.tomtomApiKey,
-      returnSpeedLimit: "false",
-      ...(precise ? { radius: "100" } : {})
-    }).toString();
-    return normalizeTomTomLocation(await this.#fetchJson("tomtom", url.href, {
-      signal, operation: "reverse", deadline
-    }), precise);
-  }
-
   async reverseGeocode({ latitude, longitude, precise = false, signal }) {
     if (!isCoordinate(latitude, longitude)) {
       throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
@@ -746,11 +699,10 @@ export class PlacesEngine {
     if (cached) return cached;
     const providers = this.#reverseProviders();
     if (!providers.length) {
-      throw new AppError("No reverse-geocoding provider is configured. Add a Geoapify, LocationIQ, or TomTom API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");
+      throw new AppError("No reverse-geocoding provider is configured. Add a LocationIQ or Geoapify API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");
     }
 
-    let lastResult;
-    const areaResults = [];
+    let firstAreaResult;
     let lastError;
     const deadline = this.now() + this.totalTimeoutMs;
     for (const provider of providers) {
@@ -760,15 +712,10 @@ export class PlacesEngine {
         const input = { latitude, longitude, precise, signal, deadline };
         const result = provider === "geoapify"
           ? await this.#reverseGeoapify(input)
-          : provider === "locationiq"
-            ? await this.#reverseLocationIq(input)
-            : await this.#reverseTomTom(input);
+          : await this.#reverseLocationIq(input);
         if (!result) continue;
         if (precise && result.precision !== "address") {
-          areaResults.push(result);
-          if (!lastResult || areaSpecificity(result) > areaSpecificity(lastResult)) {
-            lastResult = result;
-          }
+          firstAreaResult ??= result;
           continue;
         }
         this.#cacheSet(cacheKey, result);
@@ -780,23 +727,9 @@ export class PlacesEngine {
         this.#noteProviderFailure(provider, error);
       }
     }
-    if (lastResult) {
-      const uniqueResults = [...new Map(areaResults.map((result) => [
-        result.label.toLowerCase(),
-        result
-      ])).values()];
-      const value = {
-        ...lastResult,
-        ...(uniqueResults.length > 1
-          ? {
-              providerMatches: uniqueResults.map(({ provider, label, attribution, attributionUrl }) => ({
-                provider, label, attribution, attributionUrl
-              }))
-            }
-          : {})
-      };
-      this.#cacheSet(cacheKey, value);
-      return value;
+    if (firstAreaResult) {
+      this.#cacheSet(cacheKey, firstAreaResult);
+      return firstAreaResult;
     }
     if (lastError) throw lastError;
     throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");

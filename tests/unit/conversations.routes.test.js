@@ -1105,7 +1105,7 @@ test("where-am-I remains approximate when the map has no street-level result", a
   });
 });
 
-test("where-am-I reports disagreeing area providers instead of presenting one as exact", async () => {
+test("where-am-I presents one preferred area and only its source", async () => {
   const store = new FakeConversationStore();
   const timestamp = new Date().toISOString();
   const geocoder = {
@@ -1114,13 +1114,15 @@ test("where-am-I reports disagreeing area providers instead of presenting one as
       return {
         label: "Kombo North, West Coast Division, The Gambia",
         precision: "area",
-        provider: "geoapify",
+        provider: "locationiq",
+        attribution: "Search by LocationIQ.com",
+        attributionUrl: "https://locationiq.com/",
         providerMatches: [
           {
-            provider: "geoapify",
+            provider: "locationiq",
             label: "Kombo North, West Coast Division, The Gambia",
-            attribution: "Powered by Geoapify",
-            attributionUrl: "https://www.geoapify.com/"
+            attribution: "Search by LocationIQ.com",
+            attributionUrl: "https://locationiq.com/"
           },
           {
             provider: "tomtom",
@@ -1142,10 +1144,10 @@ test("where-am-I reports disagreeing area providers instead of presenting one as
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.match(body.data.response.text, /geocoders disagree on the approximate area/);
-    assert.match(body.data.response.text, /Kombo North, West Coast Division/);
-    assert.match(body.data.response.text, /Yundum, Kombo South, Brikama/);
-    assert.equal(body.data.response.sources.length, 2);
+    assert.match(body.data.response.text, /LocationIQ returned \*\*Kombo North, West Coast Division, The Gambia\*\* as an approximate/);
+    assert.doesNotMatch(body.data.response.text, /Yundum|TomTom|disagree/);
+    assert.equal(body.data.response.sources.length, 1);
+    assert.equal(body.data.response.sources[0].provider, "locationiq");
   });
 });
 

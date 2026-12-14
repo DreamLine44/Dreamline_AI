@@ -86,8 +86,8 @@ _Implementation notes reconciled during the provider-wiring audit._
   those capabilities.
   Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
   100 m grid); a separately disclosed opt-in can send unrounded coordinates for the best available
-  address. Configured Geoapify, LocationIQ, and TomTom services are tried in order, with incomplete
-  precise results and provider failures falling through; 401/403/429 provider errors trigger a
+  address. LocationIQ is preferred, with Geoapify as fallback; only one selected provider result is
+  returned and TomTom is not used to identify the device area. Provider failures trigger a
   five-minute in-process cooldown. Requests use a five-second per-provider timeout and a twelve-second
   total budget. Nearby POI searches always call configured live providers and are not cached;
   reverse-geocoding has a separate bounded TTL cache. Location-dependent web research requires the user

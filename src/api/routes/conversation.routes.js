@@ -549,9 +549,7 @@ function webSearchProviderLabel(provider) {
 
 function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, weather, includeCoordinates = false) {
   if (!location) return messages;
-  const locationArea = locationDetails?.providerMatches?.length > 1
-    ? undefined
-    : locationDetails?.label;
+  const locationArea = locationDetails?.label;
   const locationPrecision = locationDetails?.precision ?? "area";
   const locationProvider = locationDetails?.provider;
   const movementContext = location.movementState
@@ -578,10 +576,7 @@ function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, w
     windSpeedMetersPerSecond: weather.windSpeedMetersPerSecond
   } : undefined;
   const geocodeProvider = locationProviderLabel(locationProvider);
-  const providerMatches = locationDetails?.providerMatches ?? [];
-  const geocodeContext = providerMatches.length > 1
-    ? ` Configured reverse geocoders returned different approximate area labels: ${providerMatches.map((match) => `${locationProviderLabel(match.provider)}: "${match.label}"`).join("; ")}. They do not establish which locality contains the fix; describe the disagreement and do not present any candidate as confirmed.`
-    : locationArea
+  const geocodeContext = locationArea
     ? locationPrecision === "address"
       ? ` A precise reverse geocode returned the street-level map result "${locationArea}" from ${geocodeProvider} at ${new Date().toISOString()}; it does not independently confirm the exact building or entrance.`
       : ` An approximate area lookup returned "${locationArea}" from ${geocodeProvider} at ${new Date().toISOString()}; no street-level address was established.`
@@ -762,7 +757,9 @@ async function resolveLocationDetails(resolver, req, location) {
   if (typeof result?.label !== "string" || !result.label.trim()) {
     throw new AppError("Could not identify the shared location's area for local research.", 502, "LOCAL_SEARCH_AREA_UNAVAILABLE");
   }
-  return result;
+  const selectedResult = { ...result };
+  delete selectedResult.providerMatches;
+  return selectedResult;
 }
 
 async function resolveNearbyPlaces(resolver, req, location, category, signal) {
@@ -933,38 +930,22 @@ function locationResponse(locationDetails, location, responseLanguage) {
   const capturedAt = new Date(location.timestamp).toISOString();
   const providerName = locationProviderLabel(locationDetails.provider);
   const attribution = locationDetails.attribution ?? providerName;
-  const providerMatches = locationDetails.providerMatches ?? [];
-  const providerMatchSummary = providerMatches.map((match) =>
-    `${locationProviderLabel(match.provider)}: **${match.label}**`
-  ).join("; ");
   const text = spanish
     ? hasStreetAddress
       ? `La ubicación actual de tu dispositivo (incertidumbre indicada: ±${accuracy} m; capturada ${capturedAt}) corresponde a **${locationDetails.label}** según ${providerName}. Es una dirección a nivel de calle devuelta por el mapa, no una confirmación independiente del edificio o la entrada exactos.`
-      : providerMatches.length > 1
-        ? `Tu dispositivo informa una incertidumbre de ±${accuracy} m. Los geocodificadores configurados discrepan sobre el área aproximada: ${providerMatchSummary}. Estos resultados no permiten confirmar tu localidad exacta.`
-        : `Tu dispositivo informa una incertidumbre de ±${accuracy} m. ${providerName} devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}. Esto no confirma tu localidad, calle o edificio exactos.`
+      : `Tu dispositivo informa una incertidumbre de ±${accuracy} m. ${providerName} devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}. Esto no confirma tu localidad, calle o edificio exactos.`
     : hasStreetAddress
       ? `Your current device fix (reported uncertainty ±${accuracy} m, captured ${capturedAt}) maps to **${locationDetails.label}**. This is a street-level ${providerName} reverse-geocoding result, not independent confirmation of the exact building or entrance.`
-      : providerMatches.length > 1
-        ? `Your device reports ±${accuracy} m uncertainty. The configured geocoders disagree on the approximate area: ${providerMatchSummary}. These results do not establish your exact locality, street, or building.`
-        : `Your device reports ±${accuracy} m uncertainty. ${providerName} returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location. It did not provide a street-level address, so I can't verify your exact locality, street, or building.`;
-
-  const sourceMatches = providerMatches.length > 1
-    ? providerMatches
-    : [{
-        provider: locationDetails.provider,
-        attribution,
-        attributionUrl: locationDetails.attributionUrl
-      }];
+      : `Your device reports ±${accuracy} m uncertainty. ${providerName} returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location. It did not provide a street-level address, so I can't verify your exact locality, street, or building.`;
 
   return {
     text,
-    sources: sourceMatches.filter((match) => match.attributionUrl).map((match) => ({
-      title: match.attribution ?? locationProviderLabel(match.provider),
-      url: match.attributionUrl,
-      provider: match.provider ?? "unknown",
+    sources: locationDetails.attributionUrl ? [{
+      title: attribution ?? providerName,
+      url: locationDetails.attributionUrl,
+      provider: locationDetails.provider ?? "unknown",
       retrievedAt: new Date().toISOString()
-    }))
+    }] : []
   };
 }
 
@@ -1726,9 +1707,7 @@ export function createConversationRouter({
       const locationDetails = canUseProviders && locationContext && (
         requiresLocationArea(content) || (shouldResearch && researchMode === "search" && needsLocation)
       ) ? await resolveLocationDetails(resolveGeocoder, req, locationContext) : undefined;
-      const locationArea = locationDetails?.providerMatches?.length > 1
-        ? undefined
-        : locationDetails?.label;
+      const locationArea = locationDetails?.label;
       if (locationDetails && requiresLocationArea(content)) {
         const response = locationResponse(locationDetails, locationContext, responseLanguage);
         const savedAssistant = await saveAssistant(store, req, req.params.id, response.text, response.sources);

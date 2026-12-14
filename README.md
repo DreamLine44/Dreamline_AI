@@ -192,7 +192,8 @@ the returned changes and run your own tests before using them.
   and limited to five pages per account per hour; uses Jina Reader without an API key
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
   `"precise": true` after separate user consent to send unrounded coordinates for the best
-  provider-supplied address; uses the configured Geoapify → LocationIQ → TomTom waterfall
+  provider-supplied address; prefers LocationIQ, falls back to Geoapify, and returns one selected
+  result. TomTom is not used to identify the device's area.
 - `POST /api/v1/location/forecast` - return a bounded local forecast using Open-Meteo by default,
   OpenWeather only when `OPENWEATHER_ENABLED=true` and its key is configured; Open-Meteo is the
   fallback
@@ -259,11 +260,11 @@ selected-place coordinates to Google only if clicked. Nearby searches send share
 to configured, eligible nearby providers. Google Places receives coordinates for a focused search
 within the closest kilometre only when explicitly enabled and may incur charges. TomTom is not
 queried for searches up to 1 km; for wider searches, its results are only included beyond 1 km.
-The Nearby page's **Open live map** button loads the map only after the user asks for it. It draws
-the current device fix and OS-reported accuracy circle. The map is a view, not the location service:
-tracking can continue with the map closed. It uses Esri imagery or OpenStreetMap streets and sends
-tile requests for the viewed area. Non-Google nearby results can be shown as map pins; Google Places
-results remain linked to Google Maps.
+Open **Map** from the app navigation, or use **Open map**/**Find me on map** in the Nearby page.
+The map opens only when requested and draws the current device fix and OS-reported accuracy circle.
+It is a view, not the location service: tracking can continue with the map closed. It uses Esri
+imagery or OpenStreetMap streets and sends tile requests for the viewed area. Non-Google nearby
+results can be shown as map pins; Google Places results remain linked to Google Maps.
 A separate, off-by-default automatic-surroundings setting sends a fresh fix to the configured nearby
 provider while tracking is active; a recent snapshot is held in the app only and is never reused to
 answer a chat question. Browser location tracking pauses when the tab is hidden and cannot provide
@@ -283,13 +284,12 @@ Weather data is not saved. Keep provider keys server-side and check
 [pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
 Reverse geocoding is a separate, authenticated endpoint. Its default area lookup rounds coordinates
 to three decimals (about a 100 m grid); the separately disclosed precise lookup sends unrounded
-coordinates to configured reverse-geocoding providers in sequence until a street-level result is
-returned; it cannot guarantee an exact address. The backend
-tries Geoapify first, then LocationIQ, then TomTom when configured; it skips missing keys, falls
-through on incomplete precise results and provider failures, and temporarily cools down providers
-that report quota or authentication errors. Each HTTP attempt is limited to five seconds, with a
-twelve-second overall lookup budget. Results are cached in bounded process memory for the configured
-TTL.
+coordinates to the preferred LocationIQ reverse-geocoder and falls back to Geoapify when unavailable
+or when a more complete precise result is needed; it cannot guarantee an exact address. The app
+returns one selected provider result instead of listing conflicting provider guesses. TomTom is not
+used for device reverse-geocoding. Provider failures trigger a temporary cooldown. Each HTTP attempt
+is limited to five seconds, with a twelve-second overall lookup budget. Results are cached in bounded
+process memory for the configured TTL.
 Nearby search is another separate action: select pharmacies, food, groceries, fuel, healthcare,
 hotels and lodging, banks, ATMs, shopping centres, parks, public transport, or post offices, choose
 a radius (500 m to 5 km), then click **Find places**. Searches require an actual browser/device fix
@@ -360,19 +360,18 @@ commit them.
 
 **Free tiers are quota-limited, not guaranteed unlimited or permanently free.** The app also uses
 MongoDB-backed shared request ceilings (default 1,000 Geoapify/day, 2,000 LocationIQ/day,
-1,000 TomTom nearby/month, and 8,000 TomTom reverse-geocoding/month). The counter is atomic and
+and 1,000 TomTom nearby/month). The counter is atomic and
 shared by all Railway replicas using the same MongoDB database; when the database cannot enforce a
 quota, provider requests fail closed. Per-account provider-aware hourly limits are also atomic and
 shared across replicas and location routes (fixed UTC hour windows). A shared atomic pace limits each
 provider to at most one outbound attempt per second across replicas. These ceilings cover this app
 only, not usage of the same key elsewhere, and are request attempts rather than provider credits.
-Geoapify and LocationIQ daily caps combine nearby and reverse-geocoding attempts; TomTom nearby and
-reverse calls have separate monthly caps. Set dashboard hard limits too,
+Geoapify and LocationIQ daily caps combine nearby and reverse-geocoding attempts. TomTom is only
+used for farther nearby searches and is never used to reverse-geocode the device location. Set dashboard hard limits too,
 especially for credits/billing; confirm actual plan entitlements before enabling any provider.
 Per-account hourly throttles are also shared across location and chat routes in each server process.
 Keep keys on the server. Geoapify and LocationIQ keys are sent to their services in HTTPS query
-parameters; app logs do not include provider query strings. TomTom quotas are monthly; the shared
-cap is deliberately below the published free quota but should still be matched to the account's
+parameters; app logs do not include provider query strings. TomTom nearby quota is monthly; the shared cap is deliberately below the published free quota but should still be matched to the account's
 dashboard and any other use of that key.
 
 On the Nearby page, **Automatically research surroundings** is off by default and requires
