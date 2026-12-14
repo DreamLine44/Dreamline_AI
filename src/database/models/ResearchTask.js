@@ -2,7 +2,17 @@ import mongoose from "mongoose";
 
 const sourceSchema = new mongoose.Schema({
   title: { type: String, required: true, maxlength: 300 },
-  url: { type: String, required: true, maxlength: 2048 }
+  url: { type: String, required: true, maxlength: 2048 },
+  provider: { type: String, default: null, maxlength: 64 },
+  publishedAt: { type: String, default: null, maxlength: 100 }
+}, { _id: false, versionKey: false });
+
+const providerStatusSchema = new mongoose.Schema({
+  id: { type: String, required: true, maxlength: 32 },
+  name: { type: String, required: true, maxlength: 80 },
+  status: { type: String, enum: ["searched", "failed"], required: true },
+  resultCount: { type: Number, min: 0, required: true },
+  errorCode: { type: String, default: null, maxlength: 80 }
 }, { _id: false, versionKey: false });
 
 const researchTaskSchema = new mongoose.Schema({
@@ -11,6 +21,7 @@ const researchTaskSchema = new mongoose.Schema({
   input: { type: String, required: true, maxlength: 4000 },
   model: { type: String, enum: ["mini", "pro"], required: true },
   providerRequestId: { type: String, default: null, maxlength: 200 },
+  providerId: { type: String, default: null, maxlength: 32 },
   status: {
     type: String,
     enum: ["submitting", "pending", "in_progress", "completed", "failed"],
@@ -19,6 +30,7 @@ const researchTaskSchema = new mongoose.Schema({
   },
   report: { type: String, default: null, maxlength: 500000 },
   sources: { type: [sourceSchema], default: [] },
+  providers: { type: [providerStatusSchema], default: [] },
   usageCredits: { type: Number, min: 0, default: null },
   errorCode: { type: String, default: null, maxlength: 80 }
 }, { timestamps: true, versionKey: false });

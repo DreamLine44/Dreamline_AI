@@ -58,21 +58,30 @@ _Implementation notes reconciled during the provider-wiring audit._
   create/edit/status/delete flows, and up to 20 active items included as context per conversation.
 - **Opt-in web research**: users can authorize one turn or enable the per-account browser
   preference. Intent/freshness rules skip ordinary stable questions. Configured Tavily, Exa, and
-  Brave adapters rotate with keyless DuckDuckGo as the no-key fallback. Quota, auth, and transient
-  failures are cooled down and automatic requests fail over to other configured providers. Search
-  sends the current message and up to two recent user messages and is limited to 20 provider
-  requests per account per hour. Research is off by default; current/explicit search requests
-  receive a notice instead of an unsupported freshness claim. Validated HTTPS citations and
-  retrieval metadata are attached to researched responses.
+  Brave adapters and keyless DuckDuckGo search in parallel for chat research; provider failures are
+  cooled down and successful sources are retained with partial coverage disclosed. A pinned
+  provider remains single-provider. Search sends the current message and up to two recent user
+  messages to each configured provider and is limited to 20 research-enabled requests per account
+  per hour. Research is off by default; current/explicit search requests receive a notice instead
+  of an unsupported freshness claim. Validated HTTPS citations and per-source provider metadata
+  are attached to researched responses.
 - **Website extraction**: authenticated `POST /api/v1/research/extract` uses Firecrawl for ordinary
   pages and Jina Reader for PDFs or as a failover. Text is capped, marked untrusted, and not passed
   to chat unless the user separately enables research. DNS checks reject private and reserved
   destinations. The endpoint is limited to five requests per account per hour. Jina works without a
   key; `FIRECRAWL_API_KEY` and `JINA_API_KEY` enable their authenticated adapters.
 - **Asynchronous Deep Research**: the authenticated task API uses Tavily when
-  `TAVILY_API_KEY` is configured. It remains separate from one-shot search and requires a task
-  request; `pro` requires explicit `confirmHighCost: true`. Provider quotas/billing are account-
-  dependent and are not controlled by the free-only AI model allowlist.
+  `TAVILY_API_KEY` is configured and augments its prompt with bounded live results from every
+  configured web-search provider. If Tavily Deep Research is unavailable or cannot start, the
+  endpoint can return a source-attributed report compiled from live search snippets; the UI
+  explicitly distinguishes this from a synthesized deep report. Search and deep-provider failures
+  are surfaced in task status and report text. Authenticated `POST /api/v1/research/places` provides
+  live named-place, business, landmark, and address search across all configured web providers;
+  results are snippets, not distance-verified map listings or verified opening hours. Both features
+  remain separate from one-shot chat search; `pro` requires explicit `confirmHighCost: true`.
+  Completed task reports are persisted, while source snippets are not separately persisted in the
+  source metadata. Provider quotas/billing are account-dependent and are not controlled by the
+  free-only AI model allowlist.
 - **Location (Phase 5)**: browser geolocation remains permission-gated. The Capacitor app also
   uses OS location permissions and native geolocation on Android/iOS, with an opt-in background
   watcher subject to each OS's permissions and execution limits. Android additionally has a native
@@ -86,17 +95,19 @@ _Implementation notes reconciled during the provider-wiring audit._
   those capabilities.
   Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
   100 m grid); a separately disclosed opt-in can send unrounded coordinates for the best available
-  address. LocationIQ is preferred, with Geoapify as fallback; only one selected provider result is
-  returned and TomTom is not used to identify the device area. Provider failures trigger a
-  five-minute in-process cooldown. Requests use a five-second per-provider timeout and a twelve-second
+  address. LocationIQ is preferred, followed by Geoapify and TomTom; if no provider returns a street,
+  the rate-limited OpenStreetMap Nominatim service is used as a last resort. Only one selected provider
+  result is returned. Provider failures trigger a five-minute in-process cooldown. Requests use a
+  five-second per-provider timeout and a twelve-second
   total budget. Nearby POI searches always call configured live providers and are not cached;
   reverse-geocoding has a separate bounded TTL cache. Location-dependent web research requires the user
   to share a fresh
   device location and enable research; it reverse-geocodes before searching and uses only the
   resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
   search and returns a deterministic street-level mapped result only when the device reports
-  accuracy within ±100 m and the map includes a road; otherwise it returns an explicitly
-  approximate area. The result is not independently verified against the physical building.
+  accuracy within ±500 m and the map includes a road; otherwise it returns an explicitly approximate
+  area. The reply includes coordinates, reported accuracy, and a map link. The result is not
+  independently verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
   provider. Generic “what places are nearby/around me?” requests and specific categories use Google
@@ -111,16 +122,17 @@ _Implementation notes reconciled during the provider-wiring audit._
   Per-account hourly caps use the
   strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
   replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across
-  replicas using the same database, with conservative daily Geoapify/LocationIQ and monthly TomTom
-  caps, plus a shared pace of at most one outbound attempt per provider per second. It counts app
+  replicas using the same database, with conservative daily Geoapify/LocationIQ/Nominatim and monthly
+  TomTom caps, plus a shared pace of at most one outbound attempt per provider per second. It counts app
   attempts, not provider credits or use of the same key elsewhere; configure
   hard account/dashboard limits too. LocationIQ Nearby joins the waterfall only when
   `LOCATIONIQ_NEARBY_ENABLED=true` and its key is configured; its general free plan does not
   establish Nearby/POI entitlement, so account-specific limits and billing must be confirmed. The
-  local development setting is enabled based on user-reported access. The public OSM Nominatim,
-  Overpass and Photon endpoints and their adapters have been removed. Geoapify/LocationIQ data may
-  still be derived from OpenStreetMap; provider coverage is not exhaustive and opening status is not
-  verified. Local weather uses keyless Open-Meteo by default.
+  local development setting is enabled based on user-reported access. Public OSM Nominatim is used
+  only as a last-resort reverse-geocoding provider under a shared one-request-per-second pace and
+  daily cap; no public Overpass or Photon nearby-place integration is enabled. Geoapify/LocationIQ
+  data may also be derived from OpenStreetMap; provider coverage is not exhaustive and opening status
+  is not verified. Local weather uses keyless Open-Meteo by default.
   An additional, off-by-default surroundings option requires explicit continuous location-sharing
   consent. While tracking is active, it makes a fresh generic mapped-place search within 5 km at
   most once per 15 minutes; only fresh fixes at ±100 m or better are sent. The recent snapshot is

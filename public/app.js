@@ -1,3 +1,5 @@
+import { renderAssistantMarkdown } from "./assistantMarkdown.js";
+
 const API = "/api/v1";
 const TOKEN_KEY = "dreamline_access_token";
 
@@ -181,52 +183,6 @@ function restoreAutoResearchPreference(user) {
   researchAutoToggle.checked = autoResearchEnabled;
 }
 
-function renderTextWithLinks(container, text) {
-  container.replaceChildren();
-  const expression = /\*\*([^*\n]+)\*\*|https:\/\/[^\s]+/g;
-  let cursor = 0;
-  for (const match of text.matchAll(expression)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    container.append(document.createTextNode(text.slice(cursor, start)));
-    if (match[1] !== undefined) {
-      const strong = document.createElement("strong");
-      strong.textContent = match[1];
-      container.append(strong);
-      cursor = end;
-      continue;
-    }
-    let rawUrl = match[0];
-    while (/[.,!?;:)]+$/.test(rawUrl)) rawUrl = rawUrl.slice(0, -1);
-    if (!rawUrl) {
-      container.append(document.createTextNode(match[0]));
-      cursor = end;
-      continue;
-    }
-    let url;
-    try {
-      url = new URL(rawUrl);
-    } catch {
-      container.append(document.createTextNode(match[0]));
-      cursor = end;
-      continue;
-    }
-    if (url.protocol !== "https:") {
-      container.append(document.createTextNode(match[0]));
-      cursor = end;
-      continue;
-    }
-    const link = document.createElement("a");
-    link.href = url.href;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = rawUrl;
-    container.append(link, document.createTextNode(match[0].slice(rawUrl.length)));
-    cursor = end;
-  }
-  container.append(document.createTextNode(text.slice(cursor)));
-}
-
 function addMessage(role, text = "") {
   welcome.hidden = true;
   const row = document.createElement("article");
@@ -237,7 +193,7 @@ function addMessage(role, text = "") {
   avatar.setAttribute("aria-hidden", "true");
   const content = document.createElement("div");
   content.className = "message-body";
-  if (role === "assistant") renderTextWithLinks(content, text);
+  if (role === "assistant") renderAssistantMarkdown(content, text);
   else content.textContent = text;
   if (role === "user") {
     row.append(content, avatar);
@@ -507,15 +463,13 @@ function updateResearchStatus() {
   }
   const providerNames = webSearchProviders.map((provider) => provider.name);
   const providers = providerNames.join(", ");
-  const selection = providerNames.length > 1
-    ? `Search rotates across ${providers}.`
-    : `Search uses ${providers || "the configured provider"}.`;
+  const selection = `Search uses all configured providers: ${providers || "none"}.`;
   const consent = autoResearchEnabled
     ? "Auto-search is on: it searches when current facts or online sources are needed; other messages won't go to a search provider."
     : researchEnabled
       ? "Research is approved for the next message; it searches only when useful."
       : "Research is off. Enable Auto-search when useful or approve one message.";
-  researchStatus.textContent = `${consent} ${selection} Search sends the message and recent user context to that provider; fees or limits may apply. Page extraction ${websiteExtractionDescription()}.`;
+  researchStatus.textContent = `${consent} ${selection} Research sends the message and recent user context to each provider; provider fees and rate limits may apply. Page extraction ${websiteExtractionDescription()}.`;
 }
 
 function websiteExtractionDescription() {
@@ -661,7 +615,7 @@ async function streamMessage(conversationId, content, signal, pending, locationC
           const result = event.response?.result;
           if (!answer && result?.text) answer = result.text;
           dots.remove();
-          renderTextWithLinks(body, answer || "I couldn't produce a response this time.");
+          renderAssistantMarkdown(body, answer || "I couldn't produce a response this time.");
           showResearchProviderUsed(result?.sources);
           await loadConversations();
         } else if (event?.type === "error") {
@@ -672,13 +626,13 @@ async function streamMessage(conversationId, content, signal, pending, locationC
     }
   } catch (error) {
     dots.remove();
-    if (answer) body.textContent = `${answer}\n\n(Response interrupted.)`;
+    if (answer) renderAssistantMarkdown(body, `${answer}\n\n(Response interrupted.)`);
     throw error;
   } finally {
     reader.releaseLock();
   }
   dots.remove();
-  if (!answer) body.textContent = "The response ended before any text arrived.";
+  if (!answer) renderAssistantMarkdown(body, "The response ended before any text arrived.");
 }
 
 async function sendMessage(text) {
@@ -714,7 +668,7 @@ async function sendMessage(text) {
     thinking?.dots.remove();
     const message = error.name === "AbortError" ? "Request cancelled." : error.message;
     if (thinking && !thinking.body.textContent.trim()) {
-      renderTextWithLinks(thinking.body, `I couldn't complete that response: ${message}`);
+      renderAssistantMarkdown(thinking.body, `I couldn't complete that response: ${message}`);
     }
     showToast(message);
     if (currentConversationId) await loadConversations();
@@ -769,7 +723,7 @@ async function generateImageFromPrompt() {
     thinking?.dots.remove();
     const message = error.name === "AbortError" ? "Image generation cancelled." : error.message;
     if (thinking && !thinking.body.textContent.trim()) {
-      renderTextWithLinks(thinking.body, `I couldn't generate that image: ${message}`);
+      renderAssistantMarkdown(thinking.body, `I couldn't generate that image: ${message}`);
     }
     showToast(message);
   } finally {
@@ -900,7 +854,7 @@ function clearPendingLocation() {
   nearbyResults.replaceChildren();
   locationButton.setAttribute("aria-label", "Share current location once with DreamLine AI");
   locationButton.querySelector("span").textContent = "Share location";
-  locationStatus.textContent = "Web search cannot see your location. Share it only when you choose; device location is sent once with your next message and not saved as coordinates in chat history.";
+  locationStatus.textContent = "Web search cannot see your location. Share it only when you choose. A 'Where am I?' reply includes and saves coordinates; location metadata is not otherwise saved.";
   locationMapLink.hidden = true;
   locationMapLink.removeAttribute("href");
 }
@@ -912,7 +866,46 @@ function locationErrorMessage(error) {
   return "Could not get your location. Check your device settings and try again.";
 }
 
-locationButton.addEventListener("click", () => {
+const GOOD_ENOUGH_ACCURACY_METERS = 30;
+const MAX_LOCATION_WAIT_MS = 15_000;
+const STREET_LOOKUP_MAX_ACCURACY_METERS = 500;
+
+function captureBestPosition(onProgress) {
+  return new Promise((resolve, reject) => {
+    let best = null;
+    let watchId = null;
+    let timer = null;
+    let finished = false;
+    const finish = (action) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      action();
+    };
+    watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const accuracy = position.coords.accuracy;
+        const age = Date.now() - position.timestamp;
+        if (
+          !Number.isFinite(accuracy) || accuracy <= 0 ||
+          !Number.isFinite(position.timestamp) || age < -60_000 || age > 2 * 60 * 1000
+        ) return;
+        if (!best || accuracy < best.coords.accuracy) best = position;
+        onProgress(best.coords.accuracy);
+        if (best.coords.accuracy <= GOOD_ENOUGH_ACCURACY_METERS) finish(() => resolve(best));
+      },
+      (error) => finish(() => (best ? resolve(best) : reject(error))),
+      { enableHighAccuracy: true, timeout: MAX_LOCATION_WAIT_MS, maximumAge: 0 }
+    );
+    timer = setTimeout(
+      () => finish(() => (best ? resolve(best) : reject({ code: 3 }))),
+      MAX_LOCATION_WAIT_MS
+    );
+  });
+}
+
+locationButton.addEventListener("click", async () => {
   if (pendingLocation) {
     clearPendingLocation();
     return;
@@ -927,48 +920,61 @@ locationButton.addEventListener("click", () => {
   locationButton.disabled = true;
   locationButton.querySelector("span").textContent = "Finding location...";
   locationStatus.textContent = "Waiting for your device location permission...";
-  navigator.geolocation.getCurrentPosition(
-    ({ coords }) => {
-      if (requestId !== locationRequestId) return;
-      isLocating = false;
-      pendingLocation = {
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy
-      };
-      locationButton.disabled = isSending || isAuditing;
-      locationButton.setAttribute("aria-label", "Remove the shared location");
-      locationButton.querySelector("span").textContent = "Remove location";
-      locationStatus.textContent = `Location ready (approx. ±${Math.round(coords.accuracy)} m). Sent to the AI provider once with your next message; not saved in chat history. Nearby searches round to about 100 m, and weather/geocoding round to about 1 km.`;
-      locationMapLink.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${coords.latitude},${coords.longitude}`)}`;
-      locationMapLink.hidden = false;
-      weatherButton.hidden = false;
-      weatherButton.disabled = isSending || isAuditing;
-      forecastButton.hidden = false;
-      forecastButton.disabled = isSending || isAuditing;
-      reverseGeocodeButton.hidden = false;
-      reverseGeocodeButton.disabled = isSending || isAuditing;
-      weatherStatus.hidden = false;
-      weatherStatus.textContent = "Weather is optional. Click Check local weather to send approximate coordinates to OpenWeather; they are not saved.";
-      $("#nearby-category-label").hidden = false;
-      nearbyCategory.hidden = false;
-      $("#nearby-radius-label").hidden = false;
-      nearbyRadius.hidden = false;
-      nearbyButton.hidden = false;
-      nearbyButton.disabled = isSending || isAuditing;
-      nearbyResults.hidden = true;
-    },
-    (error) => {
-      if (requestId !== locationRequestId) return;
-      isLocating = false;
-      locationButton.disabled = isSending || isAuditing;
-      locationButton.setAttribute("aria-label", "Share current location once with DreamLine AI");
-      locationButton.querySelector("span").textContent = "Share location";
-      locationStatus.textContent = locationErrorMessage(error);
-      showToast(locationErrorMessage(error));
-    },
-    { enableHighAccuracy: false, timeout: 15_000, maximumAge: 0 }
-  );
+  let position;
+  try {
+    position = await captureBestPosition((accuracy) => {
+      if (requestId === locationRequestId) {
+        locationStatus.textContent = `Improving your location fix... currently ±${Math.round(accuracy)} m.`;
+      }
+    });
+  } catch (error) {
+    if (requestId !== locationRequestId) return;
+    isLocating = false;
+    locationButton.disabled = isSending || isAuditing;
+    locationButton.setAttribute("aria-label", "Share current location once with DreamLine AI");
+    locationButton.querySelector("span").textContent = "Share location";
+    locationStatus.textContent = locationErrorMessage(error);
+    showToast(locationErrorMessage(error));
+    return;
+  }
+  if (requestId !== locationRequestId) return;
+  const { coords } = position;
+  isLocating = false;
+  pendingLocation = {
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    accuracy: coords.accuracy,
+    timestamp: new Date(position.timestamp).toISOString()
+  };
+  locationButton.disabled = isSending || isAuditing;
+  locationButton.setAttribute("aria-label", "Remove the shared location");
+  locationButton.querySelector("span").textContent = "Remove location";
+  const qualityNotice = coords.accuracy > STREET_LOOKUP_MAX_ACCURACY_METERS
+    ? " This fix is too coarse to name a street; enable precise location/GPS and try again outdoors."
+    : coords.accuracy > 100
+      ? " Street lookup is possible; nearby-place search requires ±100 m or better."
+      : "";
+  locationStatus.textContent =
+    `Location ready: ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)} ` +
+    `(±${Math.round(coords.accuracy)} m). Sent once with your next message. ` +
+    `A "Where am I?" reply includes and saves coordinates; location metadata is not otherwise saved.${qualityNotice}`;
+  locationMapLink.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${coords.latitude},${coords.longitude}`)}`;
+  locationMapLink.hidden = false;
+  weatherButton.hidden = false;
+  weatherButton.disabled = isSending || isAuditing;
+  forecastButton.hidden = false;
+  forecastButton.disabled = isSending || isAuditing;
+  reverseGeocodeButton.hidden = false;
+  reverseGeocodeButton.disabled = isSending || isAuditing;
+  weatherStatus.hidden = false;
+  weatherStatus.textContent = "Weather is optional. Click Check local weather to send approximate coordinates to OpenWeather; they are not saved.";
+  $("#nearby-category-label").hidden = false;
+  nearbyCategory.hidden = false;
+  $("#nearby-radius-label").hidden = false;
+  nearbyRadius.hidden = false;
+  nearbyButton.hidden = false;
+  nearbyButton.disabled = isSending || isAuditing;
+  nearbyResults.hidden = true;
 });
 
 weatherButton.addEventListener("click", async () => {
@@ -1049,13 +1055,14 @@ reverseGeocodeButton.addEventListener("click", async () => {
   reverseGeocodeButton.disabled = true;
   reverseGeocodeButton.textContent = "Finding place...";
   weatherStatus.hidden = false;
-  weatherStatus.textContent = "Sending rounded coordinates to OpenStreetMap for an approximate place label...";
+  weatherStatus.textContent = "Looking up the best mapped street or area result for your shared location...";
   try {
     const place = await api("/location/reverse-geocode", {
       method: "POST",
       body: {
         latitude: pendingLocation.latitude,
-        longitude: pendingLocation.longitude
+        longitude: pendingLocation.longitude,
+        precise: pendingLocation.accuracy <= STREET_LOOKUP_MAX_ACCURACY_METERS
       }
     });
     if (!pendingLocation) return;
@@ -1066,7 +1073,7 @@ reverseGeocodeButton.addEventListener("click", async () => {
   } finally {
     isReverseGeocodeLoading = false;
     reverseGeocodeButton.disabled = isSending || isAuditing || !pendingLocation;
-    reverseGeocodeButton.textContent = "Approximate place";
+    reverseGeocodeButton.textContent = "Find my street";
   }
 });
 
@@ -1182,6 +1189,8 @@ nearbyButton.addEventListener("click", async () => {
       body: {
         latitude: pendingLocation.latitude,
         longitude: pendingLocation.longitude,
+        accuracy: pendingLocation.accuracy,
+        timestamp: pendingLocation.timestamp,
         category: nearbyCategory.value,
         radiusMeters: Number(nearbyRadius.value)
       },

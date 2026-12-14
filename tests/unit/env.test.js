@@ -100,6 +100,8 @@ test("location provider keys are optional and provider URLs and budgets are vali
   assert.equal(defaults.tomtomNearbyMonthlyRequestLimit, 1000);
   assert.equal(defaults.tomtomReverseMonthlyRequestLimit, 8000);
   assert.equal(defaults.googlePlacesMonthlyRequestLimit, 0);
+  assert.equal(defaults.nominatimFallbackEnabled, true);
+  assert.equal(defaults.nominatimDailyRequestLimit, 500);
 
   const configured = loadEnv({
     GEOAPIFY_API_KEY: "geo-test-key",
@@ -123,6 +125,11 @@ test("location provider keys are optional and provider URLs and budgets are vali
   assert.match(loadEnv({ TOMTOM_BASE_URL: "https://example.com" }).err, /TOMTOM_BASE_URL must use HTTPS/);
   assert.match(loadEnv({ LOCATION_TIMEOUT_MS: "100" }).err, /LOCATION_TIMEOUT_MS must be between/);
   assert.match(loadEnv({ DEFAULT_NEARBY_RADIUS_METERS: "1500" }).err, /must be one of/);
+  assert.match(loadEnv({
+    NOMINATIM_FALLBACK_ENABLED: "true",
+    NOMINATIM_DAILY_REQUEST_LIMIT: "0"
+  }).err, /NOMINATIM_DAILY_REQUEST_LIMIT must be greater than zero/);
+  assert.equal(JSON.parse(loadEnv({ NOMINATIM_FALLBACK_ENABLED: "false" }).out).nominatimFallbackEnabled, false);
 });
 
 test("Firecrawl key is optional and loaded from the server environment", () => {

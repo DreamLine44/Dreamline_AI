@@ -53,7 +53,7 @@ test("automatic web search rotates across configured providers, including when t
   });
 
   assert.equal(internet.configured, true);
-  assert.equal(internet.providerName, "Automatic search (EXA, BRAVE)");
+  assert.equal(internet.providerName, "Multi-source search (EXA, BRAVE)");
   assert.deepEqual([
     (await internet.webSearch("first")).provider,
     (await internet.webSearch("second")).provider,
@@ -61,6 +61,73 @@ test("automatic web search rotates across configured providers, including when t
     (await internet.webSearch("fourth")).provider
   ], ["exa", "brave", "exa", "brave"]);
   assert.deepEqual(calls, ["exa", "brave", "exa", "brave"]);
+});
+
+test("webSearchAll queries every configured provider and deduplicates sources across them", async () => {
+  const calls = [];
+  const provider = (id) => ({
+    id,
+    displayName: id.toUpperCase(),
+    configured: true,
+    async search(query) {
+      calls.push(id);
+      return {
+        query,
+        sources: [
+          { title: `${id} source`, url: `https://${id}.example/article`, content: `${id} evidence.` },
+          { title: "Shared source", url: "https://shared.example/article", content: "Shared evidence." }
+        ]
+      };
+    }
+  });
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [provider("tavily"), provider("exa"), provider("brave")],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  const result = await internet.webSearchAll("  compare these sources  ");
+
+  assert.deepEqual(calls.sort(), ["brave", "exa", "tavily"]);
+  assert.equal(result.query, "compare these sources");
+  assert.equal(result.provider, "multiple");
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.providers.map(({ id, status }) => [id, status]), [
+    ["tavily", "searched"],
+    ["exa", "searched"],
+    ["brave", "searched"]
+  ]);
+  assert.deepEqual([...new Set(result.sources.map(({ provider: id }) => id))], ["tavily", "exa", "brave"]);
+  assert.equal(result.sources.length, 4);
+  assert.equal(new Set(result.sources.map(({ url }) => url)).size, 4);
+});
+
+test("webSearchAll keeps successful evidence and identifies providers that failed", async () => {
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search() { throw new AppError("Quota exceeded.", 429, "TAVILY_QUOTA_EXCEEDED"); }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search(query) {
+          return { query, sources: [{ ...source, url: "https://exa.example/article" }] };
+        }
+      }
+    ],
+    defaultWebSearchProvider: "tavily"
+  });
+
+  const result = await internet.webSearchAll("find evidence");
+
+  assert.equal(result.partial, true);
+  assert.deepEqual(result.providers.map(({ id, status }) => [id, status]), [
+    ["tavily", "failed"],
+    ["exa", "searched"]
+  ]);
+  assert.equal(result.sources[0].provider, "exa");
 });
 
 test("automatic search falls back on provider quota errors and cools down that provider", async () => {
@@ -214,10 +281,13 @@ test("webSearch providers require unique identifiers and an explicit default", (
 });
 
 test("deep research is optional and delegates separately from web search when configured", async () => {
+  let receivedInput;
   const provider = {
     id: "tavily",
+    displayName: "Tavily Research",
     configured: true,
     async createTask(input, options) {
+      receivedInput = input;
       return { requestId: `${input}:${options.model}`, status: "pending" };
     },
     async getTask(requestId) {
@@ -225,16 +295,126 @@ test("deep research is optional and delegates separately from web search when co
     }
   };
   const internet = new InternetIntelligenceService({
-    webSearchProviders: [{ id: "tavily", async search(query) { return { query, sources: [] }; } }],
+    webSearchProviders: [{
+      id: "tavily",
+      configured: true,
+      async search(query) {
+        return { query, sources: [{ ...source, content: "Search evidence for a deeper investigation." }] };
+      }
+    }],
     deepResearchProviders: [provider]
   });
 
   assert.equal(internet.deepResearchConfigured, true);
-  assert.deepEqual(await internet.startDeepResearch("compare", { model: "mini" }), {
-    requestId: "compare:mini",
-    status: "pending"
+  const task = await internet.startDeepResearch("compare", { model: "mini" });
+  assert.equal(task.requestId, `${receivedInput}:mini`);
+  assert.equal(task.status, "pending");
+  assert.equal(task.providerId, "tavily");
+  assert.deepEqual(task.sources.map(({ provider: id }) => id), ["tavily"]);
+  assert.match(receivedInput, /Search evidence for a deeper investigation/);
+  assert.deepEqual(await internet.getDeepResearchTask("task-1"), {
+    status: "completed",
+    report: "task-1",
+    sources: []
   });
-  assert.deepEqual(await internet.getDeepResearchTask("task-1"), { status: "completed", report: "task-1" });
+});
+
+test("Deep Research uses all available search providers when Tavily Deep Research is unavailable", async () => {
+  const called = [];
+  const provider = (id) => ({
+    id,
+    displayName: id.toUpperCase(),
+    configured: true,
+    async search(query) {
+      called.push(id);
+      return { query, sources: [{ ...source, title: `${id} findings`, url: `https://${id}.example/report`, content: `${id} live evidence.` }] };
+    }
+  });
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [provider("exa"), provider("brave")],
+    defaultWebSearchProvider: "exa",
+    deepResearchProviders: [{ id: "tavily", configured: false, async createTask() {}, async getTask() {} }]
+  });
+
+  const result = await internet.startDeepResearch("Find current details about a named place.");
+
+  assert.equal(internet.deepResearchConfigured, true);
+  assert.equal(result.status, "completed");
+  assert.equal(result.providerId, "multi_search");
+  assert.deepEqual(called.sort(), ["brave", "exa"]);
+  assert.deepEqual(result.sources.map(({ provider: id }) => id), ["exa", "brave"]);
+  assert.match(result.report, /live search snippets/);
+  assert.match(result.report, /exa live evidence/);
+});
+
+test("Tavily Deep Research submission failures remain visible alongside successful search providers", async () => {
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [
+      {
+        id: "tavily",
+        configured: true,
+        async search(query) {
+          return { query, sources: [{ ...source, content: "Tavily live search evidence." }] };
+        }
+      },
+      {
+        id: "exa",
+        configured: true,
+        async search() {
+          throw new AppError("Provider unavailable.", 503, "EXA_TEMPORARY_FAILURE");
+        }
+      }
+    ],
+    deepResearchProviders: [{
+      id: "tavily",
+      configured: true,
+      async createTask() { throw new AppError("Research quota exceeded.", 429, "TAVILY_RESEARCH_QUOTA_EXCEEDED"); },
+      async getTask() {}
+    }]
+  });
+
+  const result = await internet.startDeepResearch("Research this place.");
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.providers.map(({ id, status, errorCode }) => [id, status, errorCode]), [
+    ["tavily", "searched", undefined],
+    ["exa", "failed", "EXA_TEMPORARY_FAILURE"],
+    ["tavily_research", "failed", "TAVILY_RESEARCH_QUOTA_EXCEEDED"]
+  ]);
+  assert.match(result.report, /Tavily Deep Research could not be started/);
+});
+
+test("Deep Research bounds its supplemental web query without truncating the research-task prompt", async () => {
+  let searchQuery;
+  let submittedPrompt;
+  const internet = new InternetIntelligenceService({
+    webSearchProviders: [{
+      id: "exa",
+      configured: true,
+      async search(query) {
+        searchQuery = query;
+        return { query, sources: [{ ...source, url: "https://exa.example/place", content: "Supporting live evidence." }] };
+      }
+    }],
+    defaultWebSearchProvider: "exa",
+    deepResearchProviders: [{
+      id: "tavily",
+      configured: true,
+      async createTask(input) {
+        submittedPrompt = input;
+        return { requestId: "task-1", status: "pending" };
+      },
+      async getTask() {}
+    }]
+  });
+  const input = "a".repeat(900);
+
+  await internet.startDeepResearch(input);
+
+  assert.equal(searchQuery.length, 500);
+  assert.ok(submittedPrompt.startsWith(input));
+  assert.match(submittedPrompt, /Supporting live evidence/);
+  assert.ok(submittedPrompt.length <= 4000);
 });
 
 test("semantic search uses its configured provider without changing default web search", async () => {

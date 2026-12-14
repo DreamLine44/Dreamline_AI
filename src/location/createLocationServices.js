@@ -3,6 +3,7 @@ import { OpenMeteoService } from "./openMeteo.js";
 import { PlacesEngine } from "./placesEngine.js";
 import { FallbackWeatherService } from "./FallbackWeatherService.js";
 import { MongoLocationProviderQuota } from "./MongoLocationProviderQuota.js";
+import { NominatimReverseGeocodeService } from "./nominatimReverseGeocode.js";
 
 export function createLocationServices({ config, logger, quotaStore }) {
   const openMeteo = new OpenMeteoService();
@@ -20,6 +21,9 @@ export function createLocationServices({ config, logger, quotaStore }) {
     cacheTtlSeconds: config.locationCacheTtlSeconds,
     defaultRadiusMeters: config.defaultNearbyRadiusMeters,
     quotaStore: quotaStore ?? new MongoLocationProviderQuota({ config }),
+    ...(config.nominatimFallbackEnabled
+      ? { nominatim: new NominatimReverseGeocodeService() }
+      : {}),
     logger
   });
 

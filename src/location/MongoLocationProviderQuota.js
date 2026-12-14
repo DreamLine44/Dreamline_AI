@@ -22,6 +22,9 @@ function getBudget(provider, operation, config) {
   if (provider === "google_places" && operation === "nearby") {
     return { period: "month", group: "nearby", limit: config.googlePlacesMonthlyRequestLimit };
   }
+  if (provider === "openstreetmap" && operation === "reverse") {
+    return { period: "day", group: "reverse", limit: config.nominatimDailyRequestLimit };
+  }
   throw new AppError("The location provider quota policy is not configured.", 503, "LOCATION_QUOTA_POLICY_UNAVAILABLE");
 }
 

@@ -4,7 +4,8 @@ import test from "node:test";
 import { AppError } from "../../src/core/errors/AppError.js";
 import {
   createProviderAwareLocationLimiter,
-  nearbyProviderCandidates
+  nearbyProviderCandidates,
+  reverseGeocodeProviderCandidates
 } from "../../src/location/providerRateLimit.js";
 
 test("nearby provider limits exclude TomTom for searches within the closest kilometre", () => {
@@ -18,6 +19,15 @@ test("nearby provider limits exclude TomTom for searches within the closest kilo
   assert.deepEqual(nearbyProviderCandidates(service, 500), ["geoapify"]);
   assert.deepEqual(nearbyProviderCandidates(service, 1000), ["geoapify"]);
   assert.deepEqual(nearbyProviderCandidates(service, 2000), ["geoapify", "tomtom"]);
+});
+
+test("reverse-geocoding limits account for the configured OpenStreetMap fallback", () => {
+  assert.deepEqual(reverseGeocodeProviderCandidates({
+    reverseProviderStatuses: [
+      { id: "geoapify", configured: true },
+      { id: "openstreetmap", configured: true }
+    ]
+  }), ["geoapify", "openstreetmap"]);
 });
 
 test("nearby limits use all fallback providers and are shared across API routes", async () => {

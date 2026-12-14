@@ -2,7 +2,7 @@ import { AppError } from "../core/errors/AppError.js";
 
 const SOURCE_LIMIT = 5;
 
-export function normalizeConversationSources(sources = []) {
+export function normalizeConversationSources(sources = [], { limit = SOURCE_LIMIT } = {}) {
   if (!Array.isArray(sources)) {
     throw new AppError("Research sources must be an array.", 502, "INVALID_RESEARCH_SOURCES");
   }
@@ -10,7 +10,7 @@ export function normalizeConversationSources(sources = []) {
   const normalized = [];
   const seen = new Set();
   for (const source of sources) {
-    if (normalized.length >= SOURCE_LIMIT) break;
+    if (normalized.length >= limit) break;
     if (!source || typeof source !== "object" || Array.isArray(source)) {
       throw new AppError("A research source is malformed.", 502, "INVALID_RESEARCH_SOURCES");
     }

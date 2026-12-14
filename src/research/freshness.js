@@ -14,6 +14,7 @@ const LOCAL_WEATHER_QUESTION = /\b(?:weather|rain(?:ing)?|temperature|conditions
 const WEATHER_QUESTION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b/i;
 const EXPLICIT_WEATHER_LOCATION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b.{0,50}\b(?:in|for|en|para)\s+(?:(?:the|el|la)\s+)?(?!my\b|our\b|this\b|that\b|area\b|location\b|city\b|town\b|zona\b|ubicacion\b|aqui\b|here\b|near\b)[a-z][a-z'-]{2,}\b/i;
 const EXPLICIT_WEB_SEARCH_REQUEST = /\b(?:search\s+(?:(?:the\s+)?(?:web|internet|online)|for)|look\s+up(?:\s+online)?|check\s+online|find\s+(?:the\s+)?(?:latest|current|recent|sources?|citations?)|find\s+out\s+about|verify\s+(?:the\s+)?(?:latest|current|recent)|fact[- ]check|busca(?:r)?\s+(?:en\s+)?(?:la\s+)?(?:web|internet|online)|busca(?:r)?\s+(?:las?\s+)?(?:ultimas?|recientes?)|investiga(?:r)?|verifica(?:r)?)\b|\b(?:include|give|provide|show|cite|find)\b.{0,50}\b(?:sources?|citations?|references?|links?)\b|\b(?:research|investigate)\s+(?:this|the|a|an|about|into)\b/i;
+const LIVE_PLACE_INFORMATION_QUESTION = /\b(?:find|search(?:\s+for)?|look\s+up|check|verify|locate|research)\b.{0,100}\b(?:address|place|business|restaurant|shop|store|hotel|clinic|hospital|pharmacy|landmark|opening\s+hours?|phone\s+number|contact\s+details?)\b|\b(?:address|opening\s+hours?|phone\s+number|contact\s+details?)\b.{0,80}\b(?:for|of)\b|\b(?:is|are)\b.{0,80}\b(?:open\s+(?:now|today)|currently\s+open|located\s+at)\b/i;
 
 function normalizeText(value) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -33,6 +34,7 @@ export function requiresFreshResearch(value) {
     CURRENT_OFFICEHOLDER_QUESTION.test(text) ||
     FOLLOW_UP_RESULTS_QUESTION.test(text) ||
     LOCAL_ENVIRONMENT_QUESTION.test(text) ||
+    LIVE_PLACE_INFORMATION_QUESTION.test(text) ||
     requestedNearbyCategory(text) !== null
   ) return true;
   return CURRENT_AFFAIRS_QUESTION.test(text) &&
@@ -91,5 +93,8 @@ export function requiresLocalWeather(value) {
 
 export function shouldUseWebSearch(value) {
   return requiresFreshResearch(value) ||
-    (typeof value === "string" && EXPLICIT_WEB_SEARCH_REQUEST.test(normalizeText(value)));
+    (typeof value === "string" && (
+      EXPLICIT_WEB_SEARCH_REQUEST.test(normalizeText(value)) ||
+      LIVE_PLACE_INFORMATION_QUESTION.test(normalizeText(value))
+    ));
 }

@@ -279,8 +279,16 @@ function locationFromParts(parts, { provider, precise, countryCode = null }) {
     ...(region ? { region } : {}),
     ...(country ? { country } : {}),
     ...(countryCode ? { countryCode } : {}),
-    attribution: provider === "geoapify" ? "Powered by Geoapify" : "Search by LocationIQ.com",
-    attributionUrl: provider === "geoapify" ? "https://www.geoapify.com/" : "https://locationiq.com/"
+    attribution: provider === "geoapify"
+      ? "Powered by Geoapify"
+      : provider === "tomtom"
+        ? "TomTom"
+        : "Search by LocationIQ.com",
+    attributionUrl: provider === "geoapify"
+      ? "https://www.geoapify.com/"
+      : provider === "tomtom"
+        ? "https://www.tomtom.com/"
+        : "https://locationiq.com/"
   };
 }
 
@@ -312,6 +320,20 @@ function normalizeLocationIqLocation(payload, precise) {
   }, { provider: "locationiq", precise, countryCode: address.country_code?.toUpperCase?.() ?? null });
 }
 
+function normalizeTomTomLocation(payload, precise) {
+  const address = payload?.addresses?.[0]?.address;
+  if (!address || typeof address !== "object") return null;
+  return locationFromParts({
+    locality: address.municipalitySubdivision || address.localName || address.municipality,
+    administrativeArea: address.countrySecondarySubdivision ?? address.countrySubdivisionName,
+    region: address.countrySubdivisionName ?? address.countrySubdivision,
+    country: address.country,
+    road: address.streetName,
+    houseNumber: address.streetNumber,
+    neighbourhood: address.municipalitySubdivision || address.localName
+  }, { provider: "tomtom", precise, countryCode: address.countryCode });
+}
+
 function mapHttpError(provider, status) {
   const title = provider === "geoapify" ? "Geoapify" : provider === "locationiq" ? "LocationIQ" : "TomTom";
   if (status === 429) return new AppError(`${title} rate limit or daily quota was reached.`, 429, `${provider.toUpperCase()}_RATE_LIMITED`);
@@ -336,7 +358,8 @@ export class PlacesEngine {
     quotaStore,
     now = () => Date.now(),
     logger = { warn() {} },
-    googlePlaces
+    googlePlaces,
+    nominatim
   } = {}) {
     this.config = config;
     this.fetchImpl = fetchImpl;
@@ -347,6 +370,7 @@ export class PlacesEngine {
     this.quotaStore = quotaStore;
     this.now = now;
     this.logger = logger;
+    this.nominatim = nominatim ?? null;
     this.googlePlaces = googlePlaces ?? new GooglePlacesNearbyService({
       apiKey: config.googlePlacesEnabled ? config.googlePlacesApiKey : ""
     });
@@ -366,7 +390,8 @@ export class PlacesEngine {
   #reverseProviders() {
     return [
       ...(this.config.locationIqApiKey ? ["locationiq"] : []),
-      ...(this.config.geoapifyApiKey ? ["geoapify"] : [])
+      ...(this.config.geoapifyApiKey ? ["geoapify"] : []),
+      ...(this.config.tomtomApiKey ? ["tomtom"] : [])
     ];
   }
 
@@ -385,7 +410,7 @@ export class PlacesEngine {
   }
 
   get reverseProvider() {
-    return this.#reverseProviders()[0] ?? null;
+    return this.#reverseProviders()[0] ?? (this.nominatim ? "openstreetmap" : null);
   }
 
   get providerStatuses() {
@@ -406,12 +431,17 @@ export class PlacesEngine {
   }
 
   get reverseProviderStatuses() {
-    return ["locationiq", "geoapify"].map((id) => ({
-      id,
-      configured: id === "geoapify"
-        ? Boolean(this.config.geoapifyApiKey)
-        : Boolean(this.config.locationIqApiKey)
-    }));
+    return [
+      ...["locationiq", "geoapify", "tomtom"].map((id) => ({
+        id,
+        configured: id === "locationiq"
+          ? Boolean(this.config.locationIqApiKey)
+          : id === "geoapify"
+            ? Boolean(this.config.geoapifyApiKey)
+            : Boolean(this.config.tomtomApiKey)
+      })),
+      { id: "openstreetmap", configured: Boolean(this.nominatim) }
+    ];
   }
 
   #isCoolingDown(provider) {
@@ -684,6 +714,23 @@ export class PlacesEngine {
     }), precise);
   }
 
+  async #reverseTomTom({ latitude, longitude, precise, signal, deadline }) {
+    const lookupLatitude = precise ? latitude : Number(latitude.toFixed(3));
+    const lookupLongitude = precise ? longitude : Number(longitude.toFixed(3));
+    const url = new URL(
+      `/search/2/reverseGeocode/${lookupLatitude},${lookupLongitude}.json`,
+      this.config.tomtomBaseUrl ?? "https://api.tomtom.com"
+    );
+    url.search = new URLSearchParams({
+      key: this.config.tomtomApiKey,
+      returnSpeedLimit: "false",
+      ...(precise ? { radius: "100" } : {})
+    }).toString();
+    return normalizeTomTomLocation(await this.#fetchJson("tomtom", url.href, {
+      signal, operation: "reverse", deadline
+    }), precise);
+  }
+
   async reverseGeocode({ latitude, longitude, precise = false, signal }) {
     if (!isCoordinate(latitude, longitude)) {
       throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
@@ -698,8 +745,8 @@ export class PlacesEngine {
     const cached = this.#cacheGet(cacheKey);
     if (cached) return cached;
     const providers = this.#reverseProviders();
-    if (!providers.length) {
-      throw new AppError("No reverse-geocoding provider is configured. Add a LocationIQ or Geoapify API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");
+    if (!providers.length && !this.nominatim) {
+      throw new AppError("No reverse-geocoding provider is configured. Enable OpenStreetMap fallback or configure a provider API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");
     }
 
     let firstAreaResult;
@@ -712,7 +759,9 @@ export class PlacesEngine {
         const input = { latitude, longitude, precise, signal, deadline };
         const result = provider === "geoapify"
           ? await this.#reverseGeoapify(input)
-          : await this.#reverseLocationIq(input);
+          : provider === "locationiq"
+            ? await this.#reverseLocationIq(input)
+            : await this.#reverseTomTom(input);
         if (!result) continue;
         if (precise && result.precision !== "address") {
           firstAreaResult ??= result;
@@ -725,6 +774,35 @@ export class PlacesEngine {
         if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
         lastError = error;
         this.#noteProviderFailure(provider, error);
+      }
+    }
+    if (this.nominatim && !signal?.aborted) {
+      try {
+        await this.quotaStore?.consume({ provider: "openstreetmap", operation: "reverse" });
+        const remainingMs = deadline - this.now();
+        if (remainingMs <= 0) {
+          throw new AppError("Location providers exceeded the total lookup time budget.", 504, "LOCATION_LOOKUP_TIMEOUT");
+        }
+        const osmResult = await this.nominatim.reverseGeocode({
+          latitude,
+          longitude,
+          precise,
+          signal,
+          timeoutMs: Math.min(this.timeoutMs, remainingMs)
+        });
+        if (osmResult && (osmResult.precision === "address" || !firstAreaResult)) {
+          this.#cacheSet(cacheKey, osmResult);
+          return osmResult;
+        }
+      } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+        if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
+        if (error?.code === "LOCATION_QUOTA_POLICY_UNAVAILABLE") throw error;
+        this.logger.warn("OpenStreetMap reverse-geocoding fallback failed", {
+          provider: "openstreetmap",
+          errorCode: error?.code ?? "REVERSE_GEOCODE_PROVIDER_FAILED"
+        });
+        lastError = error;
       }
     }
     if (firstAreaResult) {

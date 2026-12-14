@@ -108,7 +108,11 @@ test("research status reports each configured provider and the semantic provider
       { id: "jina", name: "Jina Reader", configured: true }
     ],
     deepResearchConfigured: true,
-    deepResearchProvider: { id: "tavily" }
+    deepResearchProvider: { id: "tavily" },
+    deepResearchProviderStatuses: [
+      { id: "tavily", name: "Tavily Research", type: "deep", configured: true },
+      { id: "exa", name: "Exa", type: "search", configured: true }
+    ]
   };
   await withServer({ store: new FakeResearchTaskStore(), service }, async ({ baseUrl }) => {
     const response = await fetch(`${baseUrl}/status`);
@@ -123,7 +127,8 @@ test("research status reports each configured provider and the semantic provider
       websiteExtractionProvider: "firecrawl",
       websiteExtractionProviders: service.websiteExtractionStatuses,
       deepResearchEnabled: true,
-      deepResearchProvider: "tavily"
+      deepResearchProvider: "tavily",
+      deepResearchProviders: service.deepResearchProviderStatuses
     });
   });
 });
@@ -162,6 +167,57 @@ test("website extraction is authenticated, bounded to URL input, and returns pro
     const oversizedUrl = await post(`${baseUrl}/extract`, { url: `https://${"a".repeat(2050)}` });
     assert.equal(oversizedUrl.status, 400);
     assert.equal((await oversizedUrl.json()).error.code, "INVALID_WEBSITE_EXTRACTION_INPUT");
+  });
+});
+
+test("live place research queries all configured search providers and returns attributed source snippets", async () => {
+  const service = {
+    configured: true,
+    async webSearchAll(query, { signal }) {
+      assert.equal(query, "pharmacies near Kotu");
+      assert.ok(signal instanceof AbortSignal);
+      return {
+        partial: true,
+        providers: [
+          { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
+          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+        ],
+        sources: [{
+          title: "Kotu pharmacy listing",
+          url: "https://example.com/kotu-pharmacy",
+          provider: "exa",
+          content: "Search snippet for a business near Kotu."
+        }]
+      };
+    }
+  };
+
+  await withServer({ store: new FakeResearchTaskStore(), service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/places`, { query: "  pharmacies near Kotu  " });
+    assert.equal(response.status, 200);
+    const data = (await response.json()).data;
+    assert.equal(data.query, "pharmacies near Kotu");
+    assert.equal(data.partial, true);
+    assert.deepEqual(data.providers.map(({ id, status }) => [id, status]), [
+      ["exa", "searched"],
+      ["brave", "failed"]
+    ]);
+    assert.equal(data.sources[0].provider, "exa");
+    assert.match(data.sources[0].content, /near Kotu/);
+    assert.ok(Number.isFinite(Date.parse(data.searchedAt)));
+  });
+});
+
+test("live place research validates search requests and rejects unknown fields", async () => {
+  await withServer({
+    store: new FakeResearchTaskStore(),
+    service: { configured: true, async webSearchAll() { assert.fail("Invalid requests must not search."); } }
+  }, async ({ baseUrl }) => {
+    for (const body of [{ query: "" }, { query: "a".repeat(501) }, { query: "Banjul", latitude: 13.45 }]) {
+      const response = await post(`${baseUrl}/places`, body);
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).error.code, "INVALID_PLACE_RESEARCH_INPUT");
+    }
   });
 });
 
@@ -301,7 +357,12 @@ test("research task route creates an idempotent task and returns the completed r
       return {
         status: "completed",
         report: "A cited report.",
-        sources: [{ title: "Source", url: "https://example.com/report" }],
+        sources: [{
+          title: "Source",
+          url: "https://example.com/report",
+          domain: "example.com",
+          provider: "tavily"
+        }],
         usageCredits: 9
       };
     }
@@ -334,9 +395,58 @@ test("research task route creates an idempotent task and returns the completed r
       createdAt: created.createdAt,
       updatedAt: (await store.findOwned({ userId: "user-1", taskId: created.id })).updatedAt.toISOString(),
       report: "A cited report.",
-      sources: [{ title: "Source", url: "https://example.com/report" }],
+      sources: [{
+        title: "Source",
+        url: "https://example.com/report",
+        domain: "example.com",
+        provider: "tavily"
+      }],
       usageCredits: 9
     });
+  });
+});
+
+test("search-only Deep Research stores the labeled report and provider/source attribution", async () => {
+  const store = new FakeResearchTaskStore();
+  const service = {
+    deepResearchConfigured: true,
+    async startDeepResearch() {
+      return {
+        requestId: null,
+        status: "completed",
+        providerId: "multi_search",
+        report: "# Live research findings\n\nThis contains live search snippets.",
+        providers: [
+          { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
+          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+        ],
+        sources: [{
+          title: "Current source",
+          url: "https://example.com/place",
+          content: "Transient snippet content.",
+          provider: "exa"
+        }]
+      };
+    }
+  };
+
+  await withServer({ store, service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/tasks`, { input: "Research this place" });
+    assert.equal(response.status, 202);
+    const task = (await response.json()).data;
+    assert.equal(task.status, "completed");
+    assert.match(task.report, /live search snippets/);
+    assert.deepEqual(task.sources, [{
+      title: "Current source",
+      url: "https://example.com/place",
+      domain: "example.com",
+      provider: "exa"
+    }]);
+    assert.deepEqual(task.providers.map(({ id, status, errorCode }) => [id, status, errorCode]), [
+      ["exa", "searched", undefined],
+      ["brave", "failed", "BRAVE_RATE_LIMITED"]
+    ]);
+    assert.equal(JSON.stringify(task.sources).includes("Transient snippet content"), false);
   });
 });
 
@@ -357,14 +467,14 @@ test("polling a pending task reports provider unavailability explicitly", async 
   });
 });
 
-test("starting deep research without a configured provider explains the required server key", async () => {
+test("starting deep research without configured providers explains the server setup options", async () => {
   const store = new FakeResearchTaskStore();
   await withServer({ store, service: undefined }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/tasks`, { input: "compare options" });
     assert.equal(response.status, 503);
     const body = await response.json();
     assert.equal(body.error.code, "DEEP_RESEARCH_UNAVAILABLE");
-    assert.match(body.error.message, /Configure TAVILY_API_KEY on the server/);
+    assert.match(body.error.message, /TAVILY_API_KEY for Tavily Deep Research or at least one live web-search provider/);
   });
 });
 

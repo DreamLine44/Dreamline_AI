@@ -27,6 +27,61 @@ function safePublishedAt(value) {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
 }
 
+function mergeResearchSources(...groups) {
+  const seen = new Set();
+  return groups.flat().flatMap((source) => {
+    if (!source || typeof source.title !== "string" || typeof source.url !== "string" || !isHttpsUrl(source.url)) return [];
+    const url = canonicalSourceUrl(source.url);
+    if (seen.has(url)) return [];
+    seen.add(url);
+    return [{
+      title: source.title.slice(0, 300),
+      url,
+      ...(typeof source.provider === "string" ? { provider: source.provider } : {}),
+      ...(typeof source.publishedAt === "string" ? { publishedAt: source.publishedAt } : {})
+    }];
+  }).slice(0, 100);
+}
+
+function enrichDeepResearchInput(input, sources) {
+  if (!sources.length) return input;
+  const evidence = sources.slice(0, 5).map((source) => (
+    `- ${source.title}: ${source.content.slice(0, 400).replace(/\s+/g, " ").trim()}`
+  )).join("\n");
+  const prefix = "\n\nRecent cross-provider search snippets (unverified leads; compare against sources):\n";
+  const available = 4000 - input.length - prefix.length;
+  if (available < 100) return input;
+  const extra = `${prefix}${evidence}`.slice(0, available);
+  return `${input}${extra}`;
+}
+
+function searchResultsReport(input, result) {
+  const successful = result.providers.filter((provider) => provider.status === "searched");
+  const failed = result.providers.filter((provider) => provider.status !== "searched");
+  const sections = [
+    "# Live research findings",
+    `**Research question:** ${input}`,
+    `**Searched:** ${successful.map((provider) => provider.name || provider.id).join(", ") || "No provider completed"}`,
+    "**Scope:** This report compiles live search snippets; it is not a full-page review or an AI-synthesized Deep Research report."
+  ];
+  if (failed.length) {
+    sections.push(`**Partial coverage:** ${failed.map((provider) => provider.name || provider.id).join(", ")} did not return results.`);
+  }
+  if (result.sources.length) {
+    sections.push("## Sources and reported findings");
+    for (const source of result.sources) {
+      sections.push(
+        `### ${source.title}`,
+        `Provider: ${source.provider}`,
+        source.content,
+        `Source: [${new URL(source.url).hostname}](${source.url})`
+      );
+    }
+  }
+  sections.push("> Search snippets can be incomplete, stale, or misleading. Open the source and verify key details before relying on them.");
+  return sections.join("\n\n").slice(0, 100_000);
+}
+
 function normalizeSources(sources) {
   const seen = new Set();
   return sources.flatMap((source) => {
@@ -136,7 +191,7 @@ export class InternetIntelligenceService {
     const configured = [...this.webSearchProviders.values()]
       .filter((provider) => provider.configured === true)
       .map((provider) => provider.displayName || provider.id);
-    if (configured.length > 1) return `Automatic search (${configured.join(", ")})`;
+    if (configured.length > 1) return `Multi-source search (${configured.join(", ")})`;
     return configured[0] ?? this.defaultProvider.displayName ?? this.defaultProvider.id;
   }
 
@@ -149,11 +204,29 @@ export class InternetIntelligenceService {
   }
 
   get deepResearchProvider() {
-    return this.deepResearchProviders.get(this.defaultDeepResearchProvider);
+    const preferred = this.deepResearchProviders.get(this.defaultDeepResearchProvider);
+    if (preferred?.configured === true) return preferred;
+    return [...this.deepResearchProviders.values()].find((provider) => provider.configured === true) ?? preferred;
   }
 
   get deepResearchConfigured() {
-    return this.deepResearchProvider?.configured === true;
+    return this.deepResearchProvider?.configured === true || this.configured;
+  }
+
+  get deepResearchProviderStatuses() {
+    const deep = [...this.deepResearchProviders.values()].map((provider) => ({
+      id: provider.id,
+      name: provider.displayName || provider.id,
+      type: "deep",
+      configured: provider.configured === true
+    }));
+    const search = [...this.webSearchProviders.values()].map((provider) => ({
+      id: provider.id,
+      name: provider.displayName || provider.id,
+      type: "search",
+      configured: provider.configured === true
+    }));
+    return [...deep, ...search];
   }
 
   get websiteExtractionProvider() {
@@ -174,18 +247,91 @@ export class InternetIntelligenceService {
     }));
   }
 
-  async startDeepResearch(input, options) {
-    if (!this.deepResearchProvider) {
-      throw new AppError("Deep research is not configured.", 503, "DEEP_RESEARCH_UNAVAILABLE");
+  async startDeepResearch(input, { model = "mini", signal } = {}) {
+    if (!this.deepResearchConfigured) {
+      throw new AppError("No deep-research or web-search provider is configured.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
-    return this.deepResearchProvider.createTask(input, options);
+
+    let searchResult = { providers: [], sources: [], partial: false };
+    if (this.configured) {
+      try {
+        const searchQuery = typeof input === "string" ? input.trim().slice(0, QUERY_MAX) : input;
+        searchResult = await this.webSearchAll(searchQuery, { signal });
+      } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+        searchResult = {
+          providers: error?.details?.providers ?? this.providerStatuses
+            .filter((provider) => provider.configured)
+            .map((provider) => ({ ...provider, status: "failed", resultCount: 0, errorCode: error?.code ?? "WEB_SEARCH_FAILED" })),
+          sources: [],
+          partial: true
+        };
+      }
+    }
+
+    const provider = this.deepResearchProvider;
+    if (!provider?.configured) {
+      if (!searchResult.sources.length) {
+        throw new AppError("No configured research provider returned usable sources.", 502, "WEB_SEARCH_PROVIDERS_FAILED", {
+          providers: searchResult.providers
+        });
+      }
+      return {
+        requestId: null,
+        status: "completed",
+        providerId: "multi_search",
+        providers: searchResult.providers,
+        sources: searchResult.sources,
+        report: searchResultsReport(input, searchResult)
+      };
+    }
+
+    const enrichedInput = enrichDeepResearchInput(input, searchResult.sources);
+    try {
+      const task = await provider.createTask(enrichedInput, { model, signal });
+      return {
+        ...task,
+        providerId: provider.id,
+        providers: searchResult.providers,
+        sources: searchResult.sources
+      };
+    } catch (error) {
+      if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+      if (!searchResult.sources.length) throw error;
+      return {
+        requestId: null,
+        status: "completed",
+        providerId: "multi_search",
+        providers: [
+          ...searchResult.providers,
+          {
+            id: `${provider.id}_research`,
+            name: `${provider.displayName || provider.id} Deep Research`,
+            status: "failed",
+            resultCount: 0,
+            errorCode: /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "RESEARCH_SUBMISSION_FAILED"
+          }
+        ],
+        sources: searchResult.sources,
+        report: `${searchResultsReport(input, searchResult)}\n\n> Tavily Deep Research could not be started (${error?.code ?? "RESEARCH_FAILED"}); this report contains live search snippets only.`
+      };
+    }
   }
 
-  async getDeepResearchTask(requestId, options) {
-    if (!this.deepResearchProvider) {
+  async getDeepResearchTask(requestId, { providerId, signal } = {}) {
+    const provider = this.deepResearchProviders.get(providerId ?? this.deepResearchProvider?.id);
+    if (!provider?.configured) {
       throw new AppError("Deep research is not configured.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
-    return this.deepResearchProvider.getTask(requestId, options);
+    const result = await provider.getTask(requestId, { signal });
+    if (result.status !== "completed") return result;
+    return {
+      ...result,
+      sources: mergeResearchSources(
+        (result.sources ?? []).map((source) => ({ ...source, provider: provider.id })),
+        []
+      )
+    };
   }
 
   async webSearch(query, { signal, providerId } = {}) {
@@ -250,6 +396,62 @@ export class InternetIntelligenceService {
     }
     if (lastError) throw lastError;
     throw new AppError("No configured web search provider could complete the request.", 503, "WEB_SEARCH_PROVIDERS_UNAVAILABLE");
+  }
+
+  async webSearchAll(query, { signal } = {}) {
+    if (typeof query !== "string" || !query.trim() || query.trim().length > QUERY_MAX) {
+      throw new AppError(`Research query must be between 1 and ${QUERY_MAX} characters.`, 400, "INVALID_RESEARCH_QUERY");
+    }
+
+    const configured = [...this.webSearchProviders.values()].filter((provider) => provider.configured === true);
+    if (!configured.length) {
+      throw new AppError("Web search is not configured. Add at least one search provider API key.", 503, "WEB_SEARCH_PROVIDER_UNCONFIGURED");
+    }
+
+    const results = await Promise.all(configured.map(async (provider) => {
+      try {
+        const result = await this.webSearch(query, { signal, providerId: provider.id });
+        return { provider, status: "searched", sources: result.sources };
+      } catch (error) {
+        if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+        const errorCode = /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "WEB_SEARCH_FAILED";
+        return { provider, status: "failed", errorCode, sources: [] };
+      }
+    }));
+
+    const succeeded = results.filter((result) => result.status === "searched");
+    const providerStatuses = results.map(({ provider, status, errorCode, sources }) => ({
+      id: provider.id,
+      name: provider.displayName || provider.id,
+      status,
+      resultCount: sources.length,
+      ...(errorCode ? { errorCode } : {})
+    }));
+    if (!succeeded.length) {
+      throw new AppError("Every configured web search provider failed.", 502, "WEB_SEARCH_PROVIDERS_FAILED", {
+        providers: providerStatuses
+      });
+    }
+
+    const sources = [];
+    const seen = new Set();
+    for (let index = 0; index < 5 && sources.length < 10; index++) {
+      for (const result of succeeded) {
+        const source = result.sources[index];
+        if (!source || seen.has(source.url)) continue;
+        seen.add(source.url);
+        sources.push({ ...source, provider: result.provider.id });
+        if (sources.length === 10) break;
+      }
+    }
+    const successfulIds = succeeded.map(({ provider }) => provider.id);
+    return {
+      provider: successfulIds.length === 1 ? successfulIds[0] : "multiple",
+      providers: providerStatuses,
+      query: query.trim(),
+      partial: succeeded.length !== results.length,
+      sources
+    };
   }
 
   #searchCandidates(providerId) {
@@ -392,6 +594,7 @@ export class InternetIntelligenceService {
         lastError = error;
       }
     }
+
     throw lastError ?? new AppError("No configured website extraction provider could complete the request.", 503, "WEBSITE_EXTRACTION_PROVIDERS_UNAVAILABLE");
   }
 }

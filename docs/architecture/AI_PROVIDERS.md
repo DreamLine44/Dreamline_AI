@@ -150,6 +150,10 @@ Tavily, Exa, and Brave keys enable their search adapters alongside keyless DuckD
 and Jina Reader are available for page extraction, and Tavily also powers asynchronous Deep
 Research when its key is configured. These provider calls are separate from free-only model
 selection and may consume provider credits or incur charges according to account settings.
+An authorized chat research request queries each configured search provider in parallel for
+independent evidence; API clients can pin one provider when they need a single-provider request.
+The search query and recent user context are sent to every provider used, and the answer receives
+per-source provider attribution plus any partial-coverage status.
 
 UnoRouter models are discovered from the models returned for the configured API key; the allowlist
 does not pin a single model ID. Every discovered model that is allowed and compatible with the

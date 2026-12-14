@@ -1,3 +1,4 @@
+import "../helpers/setupEnv.js";
 import assert from "node:assert/strict";
 import express from "express";
 import test from "node:test";
@@ -1067,7 +1068,8 @@ test("where-am-I uses reverse geocoding before web search and reports the mapped
     assert.match(body, /street-level Geoapify reverse-geocoding result/);
     assert.match(body, /not independent confirmation of the exact building or entrance/);
     assert.match(body, /±24 m/);
-    assert.doesNotMatch(body, /latitude 13\.454321|longitude -16\.578901/);
+    assert.match(body, /Device coordinates: 13\.45432, -16\.57890/);
+    assert.match(body, /https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=13\.454321%2C-16\.578901/);
     assert.equal(searchCalls, 0, "a where-am-I lookup must not be sent to web search");
     assert.equal(aiCalls, 0, "the deterministic geocoding result must not be embellished by the model");
   });
@@ -1097,12 +1099,38 @@ test("where-am-I remains approximate when the map has no street-level result", a
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.deepEqual(geocoderInput, { latitude: 13.454321, longitude: -16.578901, precise: false });
+    assert.deepEqual(geocoderInput, { latitude: 13.454321, longitude: -16.578901, precise: true });
     assert.match(body.data.response.text, /returned \*\*Kombo South, West Coast Division, The Gambia\*\* as an approximate administrative-area match/);
     assert.match(body.data.response.text, /not a confirmed current location/);
     assert.match(body.data.response.text, /can't verify your exact locality, street, or building/);
     assert.match(body.data.response.text, /±250 m/);
+    assert.match(body.data.response.text, /Device coordinates: 13\.45432, -16\.57890/);
   });
+});
+
+test("street geocoding stops above the 500 m accuracy threshold", async () => {
+  const store = new FakeConversationStore();
+  const timestamp = new Date().toISOString();
+  const geocoderInputs = [];
+  const geocoder = {
+    async reverseGeocode(input) {
+      geocoderInputs.push(input);
+      return { label: "Banjul, The Gambia", precision: "area", provider: "geoapify" };
+    }
+  };
+
+  await withServer({ store, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    for (const accuracy of [500, 501]) {
+      const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+        content: "Where am I?",
+        locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy, timestamp }
+      });
+      assert.equal(response.status, 200);
+    }
+  });
+
+  assert.deepEqual(geocoderInputs.map((input) => input.precise), [true, false]);
 });
 
 test("where-am-I presents one preferred area and only its source", async () => {
@@ -1895,6 +1923,59 @@ test("research results stay out of answer text and are saved as separate sources
       domain: "example.com"
     }]);
     assert.ok(Number.isFinite(Date.parse(savedAssistant.sources[0].retrievedAt)));
+  });
+});
+
+test("chat research combines configured search providers and attributes each saved source", async () => {
+  const store = new FakeConversationStore();
+  const ai = {
+    async *stream(input) {
+      const context = input.messages.find((message) =>
+        message.role === "system" && message.content.includes("Research provenance:")
+      );
+      assert.match(context.content, /providers Tavily, Exa/);
+      assert.match(context.content, /configured providers did not return results: Brave Search/);
+      assert.match(context.content, /"provider":"tavily"/);
+      assert.match(context.content, /"provider":"exa"/);
+      yield { type: "done", response: { text: "The sources agree on the main recommendation." } };
+    }
+  };
+  const research = {
+    configured: true,
+    async webSearchAll(query) {
+      return {
+        provider: "multiple",
+        providers: [
+          { id: "tavily", name: "Tavily", status: "searched", resultCount: 1 },
+          { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
+          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+        ],
+        query,
+        partial: true,
+        sources: [
+          { title: "Tavily study", url: "https://tavily.example/study", content: "Evidence one.", provider: "tavily" },
+          { title: "Exa study", url: "https://exa.example/study", content: "Evidence two.", provider: "exa" }
+        ]
+      };
+    },
+    async webSearch() {
+      assert.fail("Unselected single-provider search should not be used.");
+    }
+  };
+
+  await withServer({ store, ai, research }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
+      content: "Research a study routine for me.",
+      research: true,
+      researchMode: "search"
+    });
+    await response.text();
+
+    assert.equal(response.status, 200);
+    const savedAssistant = store.messages.find((message) => message.role === "assistant");
+    assert.match(savedAssistant.content, /Research coverage was partial; these providers did not return results: Brave Search/);
+    assert.deepEqual(savedAssistant.sources.map(({ provider }) => provider), ["tavily", "exa"]);
   });
 });
 

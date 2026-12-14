@@ -49,33 +49,46 @@ a conversational companion combined with an authorized tool-using assistant.
 - **Web research**: use **Research next message** for one-time consent, or enable the per-account
   **Auto-search when useful** preference. Automatic mode searches for current facts or explicit
   requests for online evidence, but skips greetings and ordinary stable/general questions. It
-  rotates across configured Tavily, Exa, Brave, and keyless DuckDuckGo providers, failing over when a
-  provider is unavailable or returns no usable sources. The preference is stored in this browser
+  queries every configured Tavily, Exa, Brave, and keyless DuckDuckGo provider in parallel so results
+  can be compared; failed providers are reported as partial coverage. A provider can be pinned with
+  `researchProvider`, in which case only that provider is queried. The preference is stored in this browser
   for the signed-in account and is off by default. Requests to summarize/read one explicitly linked
   HTTPS page prefer Firecrawl and fall back to Jina Reader; PDFs prefer Jina.
   API clients can set `researchMode` to `search` or `extract`, and may pin a provider with
-  `researchProvider` for search mode. Up to five deduplicated HTTPS sources, bounded snippets, and
-  available publication dates are passed to the configured AI provider. Response metadata records the research provider
-  and retrieval time; provider publication dates are reported as unverified metadata. Sources
+  `researchProvider` for search mode. Up to ten deduplicated HTTPS sources, bounded snippets, and
+  available publication dates are passed to the configured AI provider; up to five validated source
+  links are saved with the response. Response metadata records each source provider and retrieval
+  time; provider publication dates are reported as unverified metadata. Sources
   without usable snippets are rejected before AI generation. Up to five validated HTTPS source
   links are saved separately with each researched assistant message and displayed in a collapsible
   source list; they are not appended to the answer text. Detected
   current-affairs or explicit online-search requests receive a clear in-chat notice when research is
   off; they are not sent to the AI to guess. A search with no usable evidence also cannot reach the
-  AI model. Provider-using chat research is limited to 20 requests per account per hour. The
+  AI model. Chat research is limited to 20 research-enabled requests per account per hour; one
+  request can call every configured provider. The
   keyless DuckDuckGo provider is available without a search API key. Auto-search on ordinary
   messages does not consume this quota. API providers are included only when their server-side keys
-  are set. Search queries and up to two recent user messages are sent to whichever provider is tried;
-  configured providers may consume credits or incur charges according to their account terms.
-  When web research is explicitly requested for a nearby-place question, map-provider results remain
-  the only distance-verified listings; live web mentions appear separately with distance and current
-  availability marked unverified.
+  are set. Search queries and up to two recent user messages are sent to each configured provider;
+  enabling research can therefore share context with multiple providers and consume credits or incur
+  charges according to their account terms.
   When web research is explicitly requested for a nearby-place question, map-provider results remain
   the only distance-verified listings; live web mentions appear separately with distance and current
   availability marked unverified.
 - **On-demand website extraction**: signed-in users can request one public HTTPS page as bounded
   Markdown through Firecrawl or Jina Reader. Provider errors fail over to another configured
   extractor. Extracted content is untrusted and is not automatically sent to the chat model.
+- **Live place and address research**: the Research page and authenticated
+  `POST /api/v1/research/places` query all configured web-search providers in parallel for a named
+  place, business, landmark, or address. Results include attributed live snippets and each
+  provider's success/failure status; they are web evidence, not distance-verified map listings or
+  confirmed opening hours. Nearby distance and radius queries continue to use the map providers and
+  explicit current device location described below.
+- **Deep Research**: authenticated tasks use Tavily Deep Research when configured and augment its
+  input with bounded live snippets from every configured web-search provider. If Tavily Deep
+  Research is unavailable or cannot start, the task returns a clearly labeled report of live search
+  snippets instead, when usable sources are available; it does not present that fallback as a
+  synthesized deep report. Provider failures are retained and shown. Task reports are persisted;
+  raw search snippets are not separately persisted as source fields.
 - automated tests (see Tests)
 
 The full product is **not complete yet**. General-purpose memory, agents, autonomous research,
@@ -192,8 +205,8 @@ the returned changes and run your own tests before using them.
   and limited to five pages per account per hour; uses Jina Reader without an API key
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
   `"precise": true` after separate user consent to send unrounded coordinates for the best
-  provider-supplied address; prefers LocationIQ, falls back to Geoapify, and returns one selected
-  result. TomTom is not used to identify the device's area.
+  provider-supplied address; tries LocationIQ, Geoapify, TomTom, then the rate-limited public
+  OpenStreetMap fallback when needed and returns one selected result.
 - `POST /api/v1/location/forecast` - return a bounded local forecast using Open-Meteo by default,
   OpenWeather only when `OPENWEATHER_ENABLED=true` and its key is configured; Open-Meteo is the
   fallback
@@ -212,8 +225,10 @@ the returned changes and run your own tests before using them.
   returns API key material
 - `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
   never returns API key material
-- `POST /api/v1/research/tasks` - start authenticated Tavily Deep Research (requires a unique
-  `Idempotency-Key`; defaults to `mini`; `pro` additionally requires `confirmHighCost: true`)
+- `POST /api/v1/research/places` - search configured live web providers for a named place or address
+- `POST /api/v1/research/tasks` - start authenticated Deep Research or a clearly labeled live-search
+  report (requires a unique `Idempotency-Key`; defaults to `mini`; `pro` additionally requires
+  `confirmHighCost: true`)
 - `GET /api/v1/research/tasks?limit=20&before=<task-id>` - list your recent task summaries
 - `GET /api/v1/research/tasks/:taskId` - retrieve task status or its completed report
 - `POST /api/v1/projects/audit` - multipart form with `project` file and
@@ -243,13 +258,14 @@ clients may select the registered `"duckduckgo"` provider. The web UI provides t
 one-message toggle.
 Conversation generation may include a one-time `locationContext` with numeric `latitude`,
 `longitude`, device-reported `accuracy`, and an ISO `timestamp`. The server rejects stale readings
-and sends the context to the AI provider for that request only; it is not stored as coordinates in
-conversation history. A “where am I?” chat request uses the reverse-geocoder first and returns its
-best mapped street-level result only when the shared fix reports accuracy within ±100 m; otherwise
-it returns an explicitly approximate area. That lookup is deterministic and does not go through web
-search or the AI model. For other local web research, the user must share a fresh location and enable
-research; DreamLine reverse-geocodes before searching and uses the resulting place label as context.
-Device coordinates are not sent to the web-search provider. The backend never reads device sensors
+and does not store the location context itself. A “where am I?” chat request uses reverse geocoding,
+returns the mapped result and device coordinates rounded to five decimal places, and saves that
+answer in conversation history. The reply includes the device-reported accuracy and a map link;
+reported accuracy is not a guarantee of the true position. Street lookup is attempted only when the
+shared fix reports accuracy within ±500 m; otherwise the result is area-level. This lookup is
+deterministic and does not go through web search or the AI model. For other local web research, the
+user must share a fresh location and enable research; DreamLine reverse-geocodes before searching
+and uses the resulting place label as context. Device coordinates are not sent to the web-search provider. The backend never reads device sensors
 or satellite signals. Location acquisition happens in the frontend: browsers use the Geolocation API,
 and the Capacitor app uses the platform location plugin after OS permission. Android's plugin
 includes Google Play Services location support; the operating system may combine satellite/GNSS,
@@ -283,13 +299,15 @@ Weather data is not saved. Keep provider keys server-side and check
 [OpenWeather API documentation](https://openweathermap.org/api/current) and
 [pricing](https://openweathermap.org/price) for current limits, terms, and possible charges.
 Reverse geocoding is a separate, authenticated endpoint. Its default area lookup rounds coordinates
-to three decimals (about a 100 m grid); the separately disclosed precise lookup sends unrounded
-coordinates to the preferred LocationIQ reverse-geocoder and falls back to Geoapify when unavailable
-or when a more complete precise result is needed; it cannot guarantee an exact address. The app
-returns one selected provider result instead of listing conflicting provider guesses. TomTom is not
-used for device reverse-geocoding. Provider failures trigger a temporary cooldown. Each HTTP attempt
-is limited to five seconds, with a twelve-second overall lookup budget. Results are cached in bounded
-process memory for the configured TTL.
+to three decimals (about a 100 m grid); precise lookup sends unrounded coordinates to the configured
+LocationIQ, Geoapify, then TomTom providers. If none returns a street result, the optional
+OpenStreetMap Nominatim fallback is tried. Nominatim is a public community service, not a guaranteed
+production SLA; calls are globally paced to at most one per second using the shared MongoDB quota
+store and capped at 500 per day by default. Disable it with `NOMINATIM_FALLBACK_ENABLED=false` if
+you use only dedicated providers. The app returns one selected result instead of listing conflicting
+provider guesses; map data cannot guarantee an exact address. Provider failures trigger a temporary
+cooldown. Each HTTP attempt is limited to five seconds, with a twelve-second overall lookup budget.
+Results are cached in bounded process memory for the configured TTL.
 Nearby search is another separate action: select pharmacies, food, groceries, fuel, healthcare,
 hotels and lodging, banks, ATMs, shopping centres, parks, public transport, or post offices, choose
 a radius (500 m to 5 km), then click **Find places**. Searches require an actual browser/device fix
@@ -313,15 +331,16 @@ governed by its monthly request cap.
 Each listing includes its actual provider and attribution; empty results mean “no mapped listings
 returned,” not proof that no place exists. Requests are bounded by five-second per-provider timeouts
 and a twelve-second total budget. Reverse-geocoding results retain their separate short-lived cache.
-Per-account hourly limits are shared across location and
-chat routes within one server process and use the strictest cap among configured fallback providers.
-They do not coordinate across Railway replicas or protect the provider's shared project quota;
-provider dashboards remain authoritative for global quotas.
+Per-account hourly limits and provider-wide daily/monthly caps are shared atomically across routes
+and replicas using the configured MongoDB quota store. A shared per-provider pace limits outbound
+attempts to at most one per second. These limits cover this app only; provider dashboards remain
+authoritative for quota and billing.
 
-The former public Nominatim, Overpass, and Photon HTTP integrations have been removed. Geoapify and
-LocationIQ may themselves use OpenStreetMap-derived data; the removed public endpoints are not
-called directly. The app still requires a genuine device fix (fresh within two minutes and accuracy
-within ±100 m for nearby searches); selecting another map-data provider does not improve the GPS
+OpenStreetMap Nominatim is used only as a last-resort reverse-geocoding provider, capped at 500
+requests per day by default and limited to one request per second across replicas. No public
+Overpass or Photon nearby-place integration is enabled. Geoapify and LocationIQ may themselves use
+OpenStreetMap-derived data. Nearby searches still require a genuine device fix (fresh within two
+minutes and accuracy within ±100 m); selecting another map-data provider does not improve the GPS
 measurement itself.
 
 ### Configure location provider keys
@@ -353,21 +372,21 @@ commit them.
   [API & SDK Keys](https://my.tomtom.com/keys). Set `TOMTOM_API_KEY`; keep
   `TOMTOM_BASE_URL=https://api.tomtom.com`. Current pricing lists 2,500 monthly Search API requests
   and 20,000 monthly reverse-geocoding requests for free; these are separate API quotas and may
-  change.
+  change. It is the last configured paid reverse-geocoder fallback.
   [Nearby Search docs](https://docs.tomtom.com/search-api/documentation/search-service/nearby-search) ·
   [Pricing](https://developer.tomtom.com/pricing) ·
   [API key steps](https://docs.tomtom.com/platform/documentation/my-tomtom/how-to-get-a-tomtom-api-key)
 
 **Free tiers are quota-limited, not guaranteed unlimited or permanently free.** The app also uses
 MongoDB-backed shared request ceilings (default 1,000 Geoapify/day, 2,000 LocationIQ/day,
-and 1,000 TomTom nearby/month). The counter is atomic and
+1,000 TomTom nearby/month, and 500 OpenStreetMap Nominatim fallback requests/day). The counter is atomic and
 shared by all Railway replicas using the same MongoDB database; when the database cannot enforce a
 quota, provider requests fail closed. Per-account provider-aware hourly limits are also atomic and
 shared across replicas and location routes (fixed UTC hour windows). A shared atomic pace limits each
 provider to at most one outbound attempt per second across replicas. These ceilings cover this app
 only, not usage of the same key elsewhere, and are request attempts rather than provider credits.
-Geoapify and LocationIQ daily caps combine nearby and reverse-geocoding attempts. TomTom is only
-used for farther nearby searches and is never used to reverse-geocode the device location. Set dashboard hard limits too,
+Geoapify and LocationIQ daily caps combine nearby and reverse-geocoding attempts. TomTom has separate
+monthly nearby and reverse-geocoding caps. Set dashboard hard limits too,
 especially for credits/billing; confirm actual plan entitlements before enabling any provider.
 Per-account hourly throttles are also shared across location and chat routes in each server process.
 Keep keys on the server. Geoapify and LocationIQ keys are sent to their services in HTTPS query
@@ -419,8 +438,9 @@ Attribution is shown for the provider that returned the results. Geoapify and Lo
 may include OpenStreetMap-derived data, available under the
 [Open Database License](https://www.openstreetmap.org/copyright). Results can be incomplete or
 outdated and do not prove a business is operating or open. Area lookup requires accuracy within
-5 km, precise address lookup requires accuracy within 100 m, and weather/reverse-geocoding requests
-use coarser two-decimal rounding (about 1 km).
+5 km, precise address lookup is attempted only within accuracy of 500 m, and nearby search still
+requires accuracy within 100 m. Weather coordinates are rounded to two decimals (about 1 km);
+approximate reverse-geocoding coordinates are rounded to three decimals.
 
 Chat requests for a specific nearby place use mapped results directly rather than asking a language
 model to invent or rank place names from general web snippets. If web research is explicitly enabled
@@ -471,8 +491,8 @@ verified. Place lookups do not need or consume web-search provider credentials. 
 requests ask for browser location sharing instead of using IP location.
 
 When research is authorized by **Research next message** or the per-account **Auto-search when
-useful** preference, the full chat message and up to two recent user messages may be sent to one or
-more configured search providers. The preference is saved in browser local storage for the current
+useful** preference, the full chat message and up to two recent user messages may be sent to every
+configured search provider. The preference is saved in browser local storage for the current
 account and is off by default. Automatic mode uses deterministic freshness and explicit-search-intent rules:
 current information, local discovery questions, and direct requests for online evidence trigger research; ordinary stable
 questions, greetings, and writing help do not. With `"research": true`, `"researchMode"` may be
@@ -481,10 +501,11 @@ the message asks to read, summarize, analyze, or review it. Explicit extraction 
 one HTTPS URL. `"researchProvider"` may pin `"tavily"`, `"exa"`, `"brave"`, or `"duckduckgo"`; a
 pinned provider does not fail over.
 
-Automatic search rotates through configured providers. Provider quota/auth/transient errors receive
-cooldowns before retry; if one fails, the request can fall back to another provider. DuckDuckGo
-also has an HTML fallback. The app never searches in the background and does not send anything to a
-web-search provider while research is off. For current-affairs or
+Automatic search runs configured providers in parallel and combines/deduplicates their results.
+Provider quota/auth/transient errors receive cooldowns before retry; successful providers still
+contribute evidence when another provider fails, and the answer is told when coverage is partial.
+DuckDuckGo also has an HTML fallback. The app never searches in the background and does not send
+anything to a web-search provider while research is off. For current-affairs or
 explicit search requests with research off, the app returns a saved in-chat explanation instead of
 asking the model to guess. It also does not ask the model to answer when all providers return no
 usable evidence. Source snippets are transient; extracted page content and snippets are not stored,

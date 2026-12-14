@@ -16,7 +16,8 @@ test("keyless search and Jina remain available without optional provider credent
     { id: "firecrawl", name: "Firecrawl", configured: false },
     { id: "jina", name: "Jina Reader", configured: true }
   ]);
-  assert.equal(service.deepResearchConfigured, false);
+  assert.equal(service.deepResearchConfigured, true);
+  assert.equal(service.deepResearchProviderStatuses.find(({ id }) => id === "duckduckgo").configured, true);
 });
 
 test("all supplied API keys configure their existing adapters without appearing in diagnostics", () => {

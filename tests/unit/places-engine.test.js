@@ -574,18 +574,36 @@ test("reverse geocoding falls back from LocationIQ to Geoapify, never TomTom", a
   assert.match(result.label, /12 Market Road/);
 });
 
-test("TomTom is not used for device reverse geocoding", async () => {
+test("TomTom provides device reverse geocoding when it is the configured provider", async () => {
   let requests = 0;
+  let requestUrl;
   const engine = new PlacesEngine({
     config: config({ geoapifyApiKey: "", locationIqApiKey: "", tomtomApiKey: "tomtom-test-key" }),
-    fetchImpl: async () => { requests++; return Response.json({}); }
+    fetchImpl: async (url) => {
+      requests++;
+      requestUrl = new URL(url);
+      return Response.json({
+        addresses: [{
+          address: {
+            streetName: "Market Road",
+            streetNumber: "12",
+            municipality: "Banjul",
+            country: "The Gambia",
+            countryCode: "GM"
+          }
+        }]
+      });
+    }
   });
-  await assert.rejects(engine.reverseGeocode({
+  const result = await engine.reverseGeocode({
     latitude: 13.454321,
     longitude: -16.578901,
-    precise: false
-  }), { code: "REVERSE_GEOCODE_UNCONFIGURED" });
-  assert.equal(requests, 0);
+    precise: true
+  });
+  assert.equal(requestUrl.searchParams.get("key"), "tomtom-test-key");
+  assert.equal(result.provider, "tomtom");
+  assert.equal(result.street, "12 Market Road");
+  assert.equal(requests, 1);
 });
 
 test("precise reverse geocoding retains only the preferred provider area when no street is found", async () => {
@@ -632,7 +650,7 @@ test("precise reverse geocoding retains only the preferred provider area when no
     longitude: -16.671602,
     precise: true
   });
-  assert.equal(calls, 2, "the preferred area result should be cached without exposing conflicting results");
+  assert.equal(calls, 3, "the preferred area result should be cached after all configured providers are tried");
 });
 
 test("reverse-geocode cache does not merge nearby precise fixes", async () => {

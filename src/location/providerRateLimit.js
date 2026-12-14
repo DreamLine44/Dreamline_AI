@@ -6,6 +6,7 @@ const HOURLY_LIMITS = Object.freeze({
   locationiq: 60,
   tomtom: 10,
   google_places: 5,
+  openstreetmap: 5,
   unconfigured: 5
 });
 const appIds = new WeakMap();

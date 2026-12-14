@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createLocationServices } from "../../src/location/createLocationServices.js";
 import { FallbackWeatherService } from "../../src/location/FallbackWeatherService.js";
+import { PlacesEngine } from "../../src/location/placesEngine.js";
 import { AppError } from "../../src/core/errors/AppError.js";
 
 const logger = { warn() {} };
@@ -62,6 +63,67 @@ test("location services use explicitly enabled Google for close places before wi
   assert.equal(optedIn.weather.provider, "openweather");
   assert.equal(optedIn.weather.fallbackProvider, "open-meteo");
   assert.equal(optedIn.nearby.provider, "geoapify");
+});
+
+test("reverse geocoding falls back to OpenStreetMap and includes configured TomTom", async () => {
+  const quotaCalls = [];
+  const osmFallback = {
+    async reverseGeocode(input) {
+      assert.deepEqual(input, {
+        latitude: 13.454321,
+        longitude: -16.578901,
+        precise: true,
+        signal: undefined,
+        timeoutMs: 5000
+      });
+      return {
+        label: "12 Main Road, Banjul, The Gambia",
+        precision: "address",
+        provider: "openstreetmap"
+      };
+    }
+  };
+  const fallbackEngine = new PlacesEngine({
+    nominatim: osmFallback,
+    quotaStore: { async consume(input) { quotaCalls.push(input); } }
+  });
+  const fallback = await fallbackEngine.reverseGeocode({
+    latitude: 13.454321,
+    longitude: -16.578901,
+    precise: true
+  });
+  assert.equal(fallback.provider, "openstreetmap");
+  assert.deepEqual(quotaCalls, [{ provider: "openstreetmap", operation: "reverse" }]);
+  assert.equal(fallbackEngine.reverseProvider, "openstreetmap");
+
+  let requestedUrl;
+  const tomtomEngine = new PlacesEngine({
+    config: { tomtomApiKey: "tomtom-test-key" },
+    quotaStore: { async consume() {} },
+    async fetchImpl(url) {
+      requestedUrl = new URL(url);
+      return new Response(JSON.stringify({
+        addresses: [{
+          address: {
+            streetName: "Main Road",
+            streetNumber: "12",
+            municipality: "Banjul",
+            country: "The Gambia",
+            countryCode: "GM"
+          }
+        }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const tomtom = await tomtomEngine.reverseGeocode({
+    latitude: 13.454321,
+    longitude: -16.578901,
+    precise: true
+  });
+  assert.match(requestedUrl.pathname, /reverseGeocode\/13\.454321,-16\.578901\.json$/);
+  assert.equal(tomtom.provider, "tomtom");
+  assert.equal(tomtom.precision, "address");
+  assert.equal(tomtom.street, "12 Main Road");
 });
 
 test("weather provider failures use the free fallback and identify the actual data source", async () => {

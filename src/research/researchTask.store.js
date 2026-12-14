@@ -30,7 +30,7 @@ export class MongoResearchTaskStore {
     return ResearchTask.find(query)
       .sort({ _id: -1 })
       .limit(limit)
-      .select("_id input model status usageCredits createdAt updatedAt")
+      .select("_id input model status usageCredits providers createdAt updatedAt")
       .lean();
   }
 

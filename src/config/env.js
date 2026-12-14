@@ -130,6 +130,8 @@ const locationIqDailyRequestLimit = readInt("LOCATIONIQ_DAILY_REQUEST_LIMIT", 20
 const tomtomNearbyMonthlyRequestLimit = readInt("TOMTOM_NEARBY_MONTHLY_REQUEST_LIMIT", 1000, { min: 0, max: 1000000 });
 const tomtomReverseMonthlyRequestLimit = readInt("TOMTOM_REVERSE_MONTHLY_REQUEST_LIMIT", 8000, { min: 0, max: 1000000 });
 const googlePlacesMonthlyRequestLimit = readInt("GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT", 0, { min: 0, max: 1000000 });
+const nominatimFallbackEnabled = readBoolean("NOMINATIM_FALLBACK_ENABLED", true);
+const nominatimDailyRequestLimit = readInt("NOMINATIM_DAILY_REQUEST_LIMIT", 500, { min: 0, max: 1000000 });
 if (geoapifyApiKey && !geoapifyDailyRequestLimit) {
   throw new Error("GEOAPIFY_DAILY_REQUEST_LIMIT must be greater than zero when GEOAPIFY_API_KEY is configured.");
 }
@@ -141,6 +143,9 @@ if (tomtomApiKey && (!tomtomNearbyMonthlyRequestLimit || !tomtomReverseMonthlyRe
 }
 if (googlePlacesEnabled && !googlePlacesMonthlyRequestLimit) {
   throw new Error("GOOGLE_PLACES_MONTHLY_REQUEST_LIMIT must be greater than zero when GOOGLE_PLACES_ENABLED=true.");
+}
+if (nominatimFallbackEnabled && !nominatimDailyRequestLimit) {
+  throw new Error("NOMINATIM_DAILY_REQUEST_LIMIT must be greater than zero when NOMINATIM_FALLBACK_ENABLED=true.");
 }
 const locationTimeoutMs = readInt("LOCATION_TIMEOUT_MS", 5000, { min: 1000, max: 30000 });
 const locationCacheTtlSeconds = readInt("LOCATION_CACHE_TTL_SECONDS", 60, { min: 0, max: 3600 });
@@ -195,6 +200,8 @@ export const env = Object.freeze({
   tomtomNearbyMonthlyRequestLimit,
   tomtomReverseMonthlyRequestLimit,
   googlePlacesMonthlyRequestLimit,
+  nominatimFallbackEnabled,
+  nominatimDailyRequestLimit,
   locationTimeoutMs,
   locationCacheTtlSeconds,
   defaultNearbyRadiusMeters,

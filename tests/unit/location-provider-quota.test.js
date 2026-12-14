@@ -101,6 +101,22 @@ test("TomTom nearby and reverse quotas use separate monthly budgets", async () =
   );
 });
 
+test("OpenStreetMap fallback has a shared daily request cap", async () => {
+  const fake = createFakeConnection();
+  const quota = new MongoLocationProviderQuota({
+    connection: fake.connection,
+    config: { nominatimDailyRequestLimit: 1 },
+    minProviderIntervalMs: 0,
+    now: () => new Date("2026-12-12T12:00:00.000Z")
+  });
+
+  await quota.consume({ provider: "openstreetmap", operation: "reverse" });
+  await assert.rejects(
+    quota.consume({ provider: "openstreetmap", operation: "reverse" }),
+    { code: "LOCATION_PROVIDER_QUOTA_EXHAUSTED" }
+  );
+});
+
 test("shared provider request pacing is enforced across independent app instances", async () => {
   const fake = createFakeConnection();
   let currentTime = new Date("2026-12-12T12:00:00.000Z");

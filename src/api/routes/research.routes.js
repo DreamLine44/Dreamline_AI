@@ -7,6 +7,7 @@ import { createRateLimiter } from "../../core/middleware/rateLimit.js";
 import { clientAbortScope } from "../../core/http/sse.js";
 import { logger } from "../../core/utils/logger.js";
 import { createJobSearchQuery, normalizeJobOpportunities } from "../../research/jobSearch.js";
+import { normalizeConversationSources } from "../../conversations/sources.js";
 
 export function createResearchRouter({
   authenticate = requireAuth,
@@ -39,6 +40,12 @@ export function createResearchRouter({
     message: "Job search is limited to 3 searches per hour. Each search can use every configured web provider.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
+  const placeResearchLimit = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    message: "Live place and address research is limited to 10 searches per hour.",
+    keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
+  });
 
   router.get("/status", (req, res) => {
     const service = resolveService(req);
@@ -55,10 +62,46 @@ export function createResearchRouter({
           : null,
         websiteExtractionProviders: service?.websiteExtractionStatuses ?? [],
         deepResearchEnabled: service?.deepResearchConfigured === true,
-        deepResearchProvider: service?.deepResearchProvider?.id ?? null
+        deepResearchProvider: service?.deepResearchProvider?.id ?? null,
+        deepResearchProviders: service?.deepResearchProviderStatuses ?? []
       }
     });
   });
+
+  router.post("/places", placeResearchLimit, asyncHandler(async (req, res) => {
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    for (const key of Object.keys(body)) {
+      if (key !== "query") {
+        throw new AppError(`Unknown place research field: ${key}.`, 400, "INVALID_PLACE_RESEARCH_INPUT");
+      }
+    }
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (!query || query.length > 500) {
+      throw new AppError("Provide a place, business, landmark, or address to research (up to 500 characters).", 400, "INVALID_PLACE_RESEARCH_INPUT");
+    }
+
+    const service = resolveService(req);
+    if (typeof service?.webSearchAll !== "function" || service.configured !== true) {
+      throw new AppError("Live place research is unavailable. Configure at least one web-search provider.", 503, "PLACE_RESEARCH_UNAVAILABLE");
+    }
+    const scope = clientAbortScope(req, res);
+    try {
+      const result = await service.webSearchAll(query, { signal: scope.signal });
+      if (scope.signal.aborted || res.destroyed) return;
+      res.status(200).json({
+        success: true,
+        data: {
+          query,
+          searchedAt: new Date().toISOString(),
+          partial: result.partial === true,
+          providers: result.providers,
+          sources: result.sources
+        }
+      });
+    } finally {
+      scope.dispose();
+    }
+  }));
 
   router.post("/extract", extractionLimit, asyncHandler(async (req, res) => {
     const scope = clientAbortScope(req, res);
@@ -303,7 +346,7 @@ export function createResearchRouter({
     const service = resolveService(req);
     if (!store) throw new AppError("Research task storage is not available.", 503, "RESEARCH_STORAGE_UNAVAILABLE");
     if (!service?.deepResearchConfigured) {
-      throw new AppError("Deep research is unavailable. Configure TAVILY_API_KEY on the server.", 503, "DEEP_RESEARCH_UNAVAILABLE");
+      throw new AppError("Deep Research is unavailable. Configure TAVILY_API_KEY for Tavily Deep Research or at least one live web-search provider.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
 
     const existing = await store.findByIdempotencyKey({ userId: req.auth.userId, idempotencyKey });
@@ -339,10 +382,19 @@ export function createResearchRouter({
 
     try {
       const providerTask = await service.startDeepResearch(input, { model });
+      const sources = normalizeConversationSources(providerTask.sources ?? [], { limit: 100 });
+      const providers = normalizeResearchProviderStatuses(providerTask.providers ?? []);
       task = await store.update({
         userId: req.auth.userId,
         taskId,
-        changes: { providerRequestId: providerTask.requestId, status: providerTask.status }
+        changes: {
+          providerRequestId: providerTask.requestId ?? null,
+          providerId: providerTask.providerId ?? null,
+          status: providerTask.status,
+          sources,
+          providers,
+          ...(providerTask.status === "completed" ? { report: providerTask.report } : {})
+        }
       });
       if (!task) throw new AppError("Research task could not be updated.", 503, "RESEARCH_STORAGE_UNAVAILABLE");
     } catch (error) {
@@ -377,11 +429,17 @@ export function createResearchRouter({
       throw new AppError("Deep research status is not available. Check the configured research provider.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
 
-    const result = await service.getDeepResearchTask(task.providerRequestId);
+    const result = await service.getDeepResearchTask(task.providerRequestId, { providerId: task.providerId });
     const changes = { status: result.status };
     if (result.status === "completed") {
       changes.report = result.report;
-      changes.sources = result.sources;
+      changes.sources = normalizeConversationSources([
+        ...(task.sources ?? []),
+        ...(result.sources ?? []).map((source) => ({
+          ...source,
+          provider: source.provider ?? task.providerId ?? service.deepResearchProvider?.id
+        }))
+      ], { limit: 100 });
       changes.usageCredits = result.usageCredits ?? null;
     } else if (result.status === "failed") {
       changes.errorCode = "RESEARCH_PROVIDER_FAILED";
@@ -412,6 +470,7 @@ function publicTask(task) {
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     ...(task.status === "completed" ? { report: task.report, sources: task.sources } : {}),
+    ...(task.providers?.length ? { providers: task.providers } : {}),
     ...(task.usageCredits !== null && task.usageCredits !== undefined ? { usageCredits: task.usageCredits } : {}),
     ...(task.status === "failed" ? { errorCode: task.errorCode || "RESEARCH_PROVIDER_FAILED" } : {})
   };
@@ -425,8 +484,23 @@ function publicTaskSummary(task) {
     status: task.status,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
+    ...(task.providers?.length ? { providers: task.providers } : {}),
     ...(task.usageCredits !== null && task.usageCredits !== undefined ? { usageCredits: task.usageCredits } : {})
   };
+}
+
+function normalizeResearchProviderStatuses(providers) {
+  if (!Array.isArray(providers)) return [];
+  return providers.flatMap((provider) => {
+    if (!provider || typeof provider.id !== "string" || !["searched", "failed"].includes(provider.status)) return [];
+    return [{
+      id: provider.id,
+      name: typeof provider.name === "string" ? provider.name.slice(0, 80) : provider.id,
+      status: provider.status,
+      resultCount: Number.isInteger(provider.resultCount) && provider.resultCount >= 0 ? provider.resultCount : 0,
+      ...(typeof provider.errorCode === "string" ? { errorCode: provider.errorCode.slice(0, 80) } : {})
+    }];
+  });
 }
 
 export default createResearchRouter();
