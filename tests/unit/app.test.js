@@ -24,7 +24,7 @@ test("root serves the browser chat application", async () => {
       assert.match(html, /What’s on your mind\?/);
       assert.match(html, /src="\/app\.js"/);
       assert.match(html, /id="share-location"/);
-      assert.match(html, /not saved as coordinates in chat history/);
+      assert.match(html, /A 'Where am I\?' reply includes and saves coordinates/);
       assert.match(html, /id="weather-button"/);
       assert.match(html, /id="nearby-button"/);
       assert.match(html, /id="nearby-category"/);

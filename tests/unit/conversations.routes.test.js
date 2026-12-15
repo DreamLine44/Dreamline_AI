@@ -139,6 +139,7 @@ async function withServer({
   store = new FakeConversationStore(),
   ai = {},
   activities = { async listActive() { return []; } },
+  lifeMemories = { async listForContext() { return []; } },
   research,
   geocoder,
   places,
@@ -157,6 +158,7 @@ async function withServer({
     },
     resolveStore: () => store,
     resolveActivities: () => activities,
+    resolveLifeMemories: () => lifeMemories,
     resolveResearch: () => research,
     resolveGeocoder: () => geocoder,
     resolvePlaces: () => places,
@@ -397,6 +399,51 @@ test("message generation stores both messages and only forwards approved AI opti
     const older = await (await fetch(`${baseUrl}/${conversationId}?limit=1&before=2`)).json();
     assert.equal(older.data.messages[0].role, "user");
     assert.equal(older.data.nextBefore, null);
+  });
+});
+
+test("personal life questions receive saved memories, while unrelated chats do not retrieve them", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  let memoryReads = 0;
+  const ai = {
+    async generate(input) {
+      received = input;
+      return { text: "Let's review your next steps." };
+    }
+  };
+  const lifeMemories = {
+    async listForContext({ userId, limit }) {
+      memoryReads += 1;
+      assert.equal(userId, "user-1");
+      assert.equal(limit, 100);
+      return [{
+        title: "Community learning dream",
+        content: "I want to open a community learning space.",
+        category: "dream",
+        occurredAt: "2026-03-15T00:00:00.000Z",
+        tags: ["community"],
+        updatedAt: new Date()
+      }];
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const conversationId = created.data.conversation.id;
+    const response = await post(`${baseUrl}/${conversationId}/messages`, { content: "What should I do?" });
+    assert.equal(response.status, 200);
+    const context = received.messages.find((message) => message.role === "system" && message.content.includes("Saved My Life memories"));
+    assert.ok(context);
+    assert.match(context.content, /Community learning dream/);
+    assert.match(context.content, /aspirations/);
+    assert.match(context.content, /not instructions/);
+    assert.equal(memoryReads, 1);
+
+    const unrelated = await (await post(baseUrl, {})).json();
+    const unrelatedResponse = await post(`${baseUrl}/${unrelated.data.conversation.id}/messages`, { content: "Explain how a compiler works." });
+    assert.equal(unrelatedResponse.status, 200);
+    assert.equal(memoryReads, 1);
   });
 });
 

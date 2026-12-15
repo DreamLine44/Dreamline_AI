@@ -56,6 +56,15 @@ _Implementation notes reconciled during the provider-wiring audit._
   context is limited to the latest 40 persisted messages.
 - **Account activity tracking**: owner-scoped MongoDB records for plans/projects, user-controlled
   create/edit/status/delete flows, and up to 20 active items included as context per conversation.
+- **My Life memory**: owner-scoped personal entries for profile details, values, preferences,
+  experiences, milestones, dreams, goals, plans, and reflections. Users add entries directly or
+  explicitly save their own chat messages; they can review, edit, and delete entries. Only detected
+  personal life-planning questions retrieve up to 100 recent entries, then select a bounded relevant
+  subset for the AI context. Other chat requests do not read these memories. The user-provided data
+  is treated as untrusted context, not instructions or verified fact. Future guidance must describe
+  uncertainty and conditional possibilities rather than claim to know what the user will do.
+  DreamLine does not fine-tune models on these memories; configured AI-provider data-handling terms
+  still apply. Conversation history is not silently scanned.
 - **Opt-in web research**: users can authorize one turn or enable the per-account browser
   preference. Intent/freshness rules skip ordinary stable questions. Configured Tavily, Exa, and
   Brave adapters and keyless DuckDuckGo search in parallel for chat research; provider failures are

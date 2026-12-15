@@ -46,6 +46,14 @@ a conversational companion combined with an authorized tool-using assistant.
 - **Account activity tracking**: save plans and projects, update their status, and let DreamLine AI
   use active tracked items as context in future conversations. Activities are owner-scoped in
   MongoDB; the user controls when items are added, edited, completed, or deleted.
+- **My Life memory**: save personal context such as values, preferences, experiences, milestones,
+  dreams, goals, and reflections in a private, owner-scoped MongoDB collection. Add entries directly
+  or use **Save to My Life** on a chat message; review, edit, and delete entries from the My Life
+  page. Only life-planning requests retrieve relevant saved entries, and those entries are sent to
+  the configured AI provider for that response. Conversations are not silently scanned, and saved
+  memories are not used by DreamLine to fine-tune models; the configured AI provider's data-
+  handling terms still apply. The assistant must treat future predictions as uncertain scenarios,
+  not facts, and keep decisions with the user.
 - **Web research**: use **Research next message** for one-time consent, or enable the per-account
   **Auto-search when useful** preference. Automatic mode searches for current facts or explicit
   requests for online evidence, but skips greetings and ordinary stable/general questions. It
@@ -198,6 +206,10 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/activities` - create an activity (`title`, optional `notes` and `status`)
 - `PATCH /api/v1/activities/:id` - edit an activity or change its status
 - `DELETE /api/v1/activities/:id` - delete an activity
+- `GET /api/v1/life/memories?limit=50&before=<memory-id>` - list your private My Life memories
+- `POST /api/v1/life/memories` - save a user-approved memory
+- `PATCH /api/v1/life/memories/:memoryId` - edit a saved memory
+- `DELETE /api/v1/life/memories/:memoryId` - permanently delete a saved memory
 - `GET /api/v1/ai/providers` - authenticated provider/model readiness diagnostics, including
   capability and free-policy eligibility; never returns API keys or provider endpoints
 - `GET /api/v1/research/status` - check which search providers are configured
