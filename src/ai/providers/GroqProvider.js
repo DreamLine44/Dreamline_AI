@@ -57,6 +57,13 @@ export class GroqProvider extends OpenAICompatibleProvider {
     if (kind === ModelKind.CHAT) {
       capabilities[Capability.TEXT_GENERATION] = Confidence.ASSUMED;
       capabilities[Capability.STREAMING] = Confidence.ASSUMED;
+      // Groq's model list never reports vision support, so infer it from the
+      // known vision families. Without this, image requests can never route
+      // to Groq and depend entirely on other providers being healthy.
+      if (/llama-4-(scout|maverick)|llama-3\.2-(11b|90b)-vision|qwen.*-vl|pixtral|llava|vision/i.test(id)) {
+        capabilities[Capability.IMAGE_UNDERSTANDING] = Confidence.ASSUMED;
+        capabilities[Capability.MULTIMODAL] = Confidence.ASSUMED;
+      }
     } else if (kind === ModelKind.TRANSCRIPTION) capabilities[Capability.TRANSCRIPTION] = Confidence.ASSUMED;
     else if (kind === ModelKind.SPEECH) capabilities[Capability.SPEECH_GENERATION] = Confidence.ASSUMED;
 

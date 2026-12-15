@@ -473,6 +473,26 @@ test("groq model list: kinds, long context and inactive models", async () => {
   });
 });
 
+test("groq model list: known vision families are inferred as image-capable, text-only models are not", async () => {
+  await withServer((_r, _q, res) => sendJson(res, 200, { object: "list", data: [
+    { id: "meta-llama/llama-4-scout-17b-16e-instruct", active: true, context_window: 1048576 },
+    { id: "meta-llama/llama-4-maverick-17b-128e-instruct", active: true, context_window: 1048576 },
+    { id: "meta-llama/llama-3.2-90b-vision-preview", active: true, context_window: 131072 },
+    { id: "qwen-qwq-32b", active: true, context_window: 131072 },
+    { id: "llama-3.3-70b-versatile", active: true, context_window: 131072 }
+  ] }), async (server) => {
+    const models = await groqFor(server).listModels();
+    const by = Object.fromEntries(models.map((m) => [m.id, m]));
+    for (const id of ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-3.2-90b-vision-preview"]) {
+      assert.equal(by[id].capabilities[Capability.IMAGE_UNDERSTANDING], Confidence.ASSUMED, `${id} should be inferred image-capable`);
+      assert.equal(by[id].capabilities[Capability.MULTIMODAL], Confidence.ASSUMED, `${id} should be inferred multimodal`);
+    }
+    for (const id of ["qwen-qwq-32b", "llama-3.3-70b-versatile"]) {
+      assert.equal(by[id].capabilities[Capability.IMAGE_UNDERSTANDING], undefined, `${id} must not claim image understanding`);
+    }
+  });
+});
+
 test("openrouter model list: capabilities are declared from modalities and supported parameters", async () => {
   await withServer((_r, _q, res) => sendJson(res, 200, { data: [
     { id: "vendor/vision-model:free", name: "Vision", context_length: 200000, architecture: { input_modalities: ["text", "image", "file"], output_modalities: ["text"] }, supported_parameters: ["tools", "structured_outputs", "response_format", "reasoning", "temperature"], top_provider: { max_completion_tokens: 8192 }, pricing: { prompt: "0.000003", completion: "0.000015" } },

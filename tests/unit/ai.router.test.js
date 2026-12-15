@@ -180,6 +180,23 @@ test("unhealthy providers and cooling-down models are excluded, with when they m
   assert.ok(probe.reasons.some((x) => /recovering/.test(x)), "a provider whose cooldown ended returns as a recovery probe, flagged as such");
 });
 
+test("an image request still routes when the primary vision provider is rate-limited but another vision model is healthy", () => {
+  const groq = new GroqProvider({ apiKey: "test" });
+  const visionModel = groq.mapModel({ id: "meta-llama/llama-4-scout-17b-16e-instruct", active: true, context_window: 1048576 });
+  const { router, health } = setup({
+    models: {
+      gemini: [desc("gemini-2.5-flash", { capabilities: { ...BASE, [C.IMAGE_UNDERSTANDING]: D } })],
+      groq: [visionModel]
+    },
+    providers: { groq: { id: "groq", configured: true, features: groq.features } }
+  });
+  fail(health, "gemini", "gemini:gemini-2.5-flash", ErrorKind.RATE_LIMIT, { retryAfterMs: 60_000 });
+  const imageReq = req({ messages: [{ role: "user", content: [{ type: "image", mimeType: "image/png", data: "AAAA" }] }] });
+  const r = select(router, {}, imageReq);
+  assert.deepEqual(refs(r), ["groq:meta-llama/llama-4-scout-17b-16e-instruct"]);
+  assert.equal(r.rejectionSummary.health_rate_limited, 1);
+});
+
 /* ------------------------------- scoring ---------------------------- */
 
 test("high-complexity work prefers a stronger model over a cheaper, faster one; low-complexity flips", () => {
