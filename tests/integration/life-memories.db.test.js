@@ -44,9 +44,38 @@ describe("life memories against a real MongoDB", { skip }, () => {
       content: "This must never appear in another user's results.",
       category: "experience"
     });
+    const undatedNote = await store.create({
+      userId,
+      title: "Today's journal note",
+      content: "I wrote a journal note today.",
+      category: "activity"
+    });
 
-    assert.deepEqual((await store.listForContext({ userId })).map(({ title }) => title), ["Community learning space"]);
-    assert.deepEqual((await store.list({ userId, limit: 10 })).map(({ title }) => title), ["Community learning space"]);
+    assert.deepEqual(
+      new Set((await store.listForContext({ userId })).memories.map(({ title }) => title)),
+      new Set(["Community learning space", "Today's journal note"])
+    );
+    const marchJournal = await store.listForContext({
+      userId,
+      query: "What did I spend in March 2026?",
+      timeZone: "Africa/Banjul"
+    });
+    assert.equal(marchJournal.matchingPeriodCount, 1);
+    assert.deepEqual(
+      new Set(marchJournal.memories.map(({ title }) => title)),
+      new Set(["Community learning space", "Today's journal note"])
+    );
+    const todayJournal = await store.listForContext({
+      userId,
+      query: "What did I do today?",
+      timeZone: "Africa/Banjul"
+    });
+    assert.equal(todayJournal.matchingPeriodCount, 1);
+    assert.ok(todayJournal.memories.some(({ title }) => title === "Today's journal note"));
+    assert.deepEqual(
+      new Set((await store.list({ userId, limit: 10 })).map(({ title }) => title)),
+      new Set(["Community learning space", "Today's journal note"])
+    );
     assert.equal(await store.update({
       userId,
       memoryId: privateMemory._id,
@@ -54,5 +83,6 @@ describe("life memories against a real MongoDB", { skip }, () => {
     }), null);
     assert.equal(await store.delete({ userId, memoryId: privateMemory._id }), false);
     assert.equal(await store.delete({ userId, memoryId: dream._id }), true);
+    assert.equal(await store.delete({ userId, memoryId: undatedNote._id }), true);
   });
 });

@@ -5,8 +5,8 @@ import { ConversationMessage } from "../database/models/ConversationMessage.js";
 const objectId = (id) => mongoose.isValidObjectId(id) ? new mongoose.Types.ObjectId(String(id)) : null;
 
 export class MongoConversationStore {
-  async create({ userId, title = "New conversation" }) {
-    const conversation = await Conversation.create({ userId: objectId(userId), title });
+  async create({ userId, title = "New conversation", kind = "general" }) {
+    const conversation = await Conversation.create({ userId: objectId(userId), title, kind });
     return conversation.toObject();
   }
 
@@ -86,7 +86,7 @@ export class MongoConversationStore {
     const options = {
       returnDocument: "after",
       updatePipeline: true,
-      projection: { title: 1, messageCount: 1, sequenceCounter: 1, createdAt: 1, updatedAt: 1, lastMessageAt: 1 }
+      projection: { title: 1, kind: 1, messageCount: 1, sequenceCounter: 1, createdAt: 1, updatedAt: 1, lastMessageAt: 1 }
     };
     const updated = await Conversation.findOneAndUpdate(
       { _id: id, userId: owner },

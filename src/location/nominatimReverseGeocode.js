@@ -1,5 +1,6 @@
 import { AppError } from "../core/errors/AppError.js";
 import { fetchProviderJson } from "../research/providerHttp.js";
+import { encodePlusCode } from "./plusCode.js";
 
 const REVERSE_ENDPOINT = "https://nominatim.openstreetmap.org/reverse";
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -16,7 +17,7 @@ function safePart(value) {
     : null;
 }
 
-function normalizeLocation(payload, precise) {
+function normalizeLocation(payload, precise, latitude, longitude) {
   if (!payload || typeof payload !== "object" || !payload.address || typeof payload.address !== "object") {
     throw new AppError("Nominatim returned an invalid location result.", 502, "REVERSE_GEOCODE_INVALID_RESPONSE");
   }
@@ -38,10 +39,12 @@ function normalizeLocation(payload, precise) {
     throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");
   }
 
+  const plusCode = encodePlusCode(latitude, longitude);
   return {
     label,
     precision: street ? "address" : "area",
     provider: "openstreetmap",
+    ...(plusCode ? { plusCode } : {}),
     ...(locality ? { locality } : {}),
     ...(administrativeArea ? { administrativeArea } : {}),
     ...(street ? { street } : {}),
@@ -113,6 +116,6 @@ export class NominatimReverseGeocodeService {
       }
     });
 
-    return normalizeLocation(payload, precise);
+    return normalizeLocation(payload, precise, latitude, longitude);
   }
 }

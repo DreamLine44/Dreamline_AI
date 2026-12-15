@@ -47,20 +47,20 @@ test("automatic web search rotates across configured providers, including when t
     webSearchProviders: [
       provider("tavily", false),
       provider("exa", true),
-      provider("brave", true)
+      provider("duckduckgo", true)
     ],
     defaultWebSearchProvider: "tavily"
   });
 
   assert.equal(internet.configured, true);
-  assert.equal(internet.providerName, "Multi-source search (EXA, BRAVE)");
+  assert.equal(internet.providerName, "Multi-source search (EXA, DUCKDUCKGO)");
   assert.deepEqual([
     (await internet.webSearch("first")).provider,
     (await internet.webSearch("second")).provider,
     (await internet.webSearch("third")).provider,
     (await internet.webSearch("fourth")).provider
-  ], ["exa", "brave", "exa", "brave"]);
-  assert.deepEqual(calls, ["exa", "brave", "exa", "brave"]);
+  ], ["exa", "duckduckgo", "exa", "duckduckgo"]);
+  assert.deepEqual(calls, ["exa", "duckduckgo", "exa", "duckduckgo"]);
 });
 
 test("webSearchAll queries every configured provider and deduplicates sources across them", async () => {
@@ -81,22 +81,22 @@ test("webSearchAll queries every configured provider and deduplicates sources ac
     }
   });
   const internet = new InternetIntelligenceService({
-    webSearchProviders: [provider("tavily"), provider("exa"), provider("brave")],
+    webSearchProviders: [provider("tavily"), provider("exa"), provider("duckduckgo")],
     defaultWebSearchProvider: "tavily"
   });
 
   const result = await internet.webSearchAll("  compare these sources  ");
 
-  assert.deepEqual(calls.sort(), ["brave", "exa", "tavily"]);
+  assert.deepEqual(calls.sort(), ["duckduckgo", "exa", "tavily"]);
   assert.equal(result.query, "compare these sources");
   assert.equal(result.provider, "multiple");
   assert.equal(result.partial, false);
   assert.deepEqual(result.providers.map(({ id, status }) => [id, status]), [
     ["tavily", "searched"],
     ["exa", "searched"],
-    ["brave", "searched"]
+    ["duckduckgo", "searched"]
   ]);
-  assert.deepEqual([...new Set(result.sources.map(({ provider: id }) => id))], ["tavily", "exa", "brave"]);
+  assert.deepEqual([...new Set(result.sources.map(({ provider: id }) => id))], ["tavily", "exa", "duckduckgo"]);
   assert.equal(result.sources.length, 4);
   assert.equal(new Set(result.sources.map(({ url }) => url)).size, 4);
 });
@@ -331,7 +331,7 @@ test("Deep Research uses all available search providers when Tavily Deep Researc
     }
   });
   const internet = new InternetIntelligenceService({
-    webSearchProviders: [provider("exa"), provider("brave")],
+    webSearchProviders: [provider("exa"), provider("duckduckgo")],
     defaultWebSearchProvider: "exa",
     deepResearchProviders: [{ id: "tavily", configured: false, async createTask() {}, async getTask() {} }]
   });
@@ -341,8 +341,8 @@ test("Deep Research uses all available search providers when Tavily Deep Researc
   assert.equal(internet.deepResearchConfigured, true);
   assert.equal(result.status, "completed");
   assert.equal(result.providerId, "multi_search");
-  assert.deepEqual(called.sort(), ["brave", "exa"]);
-  assert.deepEqual(result.sources.map(({ provider: id }) => id), ["exa", "brave"]);
+  assert.deepEqual(called.sort(), ["duckduckgo", "exa"]);
+  assert.deepEqual(result.sources.map(({ provider: id }) => id), ["exa", "duckduckgo"]);
   assert.match(result.report, /live search snippets/);
   assert.match(result.report, /exa live evidence/);
 });

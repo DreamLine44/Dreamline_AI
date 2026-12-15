@@ -66,8 +66,8 @@ _Implementation notes reconciled during the provider-wiring audit._
   DreamLine does not fine-tune models on these memories; configured AI-provider data-handling terms
   still apply. Conversation history is not silently scanned.
 - **Opt-in web research**: users can authorize one turn or enable the per-account browser
-  preference. Intent/freshness rules skip ordinary stable questions. Configured Tavily, Exa, and
-  Brave adapters and keyless DuckDuckGo search in parallel for chat research; provider failures are
+  preference. Intent/freshness rules skip ordinary stable questions. Configured Tavily and Exa
+  adapters and keyless DuckDuckGo search in parallel for chat research; provider failures are
   cooled down and successful sources are retained with partial coverage disclosed. A pinned
   provider remains single-provider. Search sends the current message and up to two recent user
   messages to each configured provider and is limited to 20 research-enabled requests per account
@@ -147,7 +147,7 @@ _Implementation notes reconciled during the provider-wiring audit._
   most once per 15 minutes; only fresh fixes at ±100 m or better are sent. The recent snapshot is
   held in frontend memory for display only and is never reused to answer a chat query. Every new
   nearby chat question triggers a new live map-provider lookup. If the user also explicitly enables
-  web research for that message, configured Tavily, Exa, Brave, or DuckDuckGo search may add a
+  web research for that message, configured Tavily, Exa, or DuckDuckGo search may add a
   separate list of web mentions, with no claimed map position, distance, or current availability.
   Public map results remain incomplete and are not an exhaustive account of the area. LocationIQ
   nearby is an explicit opt-in and its account-specific entitlement remains the source of truth.
@@ -234,7 +234,7 @@ _Implementation notes reconciled during the provider-wiring audit._
   Groq generation/stream passed; OpenRouter was HTTP 429-limited. Jina Reader has not been live-
   verified; current changes were validated with mocked provider responses only.
 - **Current live web research verification**: no live request was made for this update. Tavily,
-  Exa, Brave, Firecrawl, and Tavily Deep Research require valid server keys and remain dependent on
+  Exa, Firecrawl, and Tavily Deep Research require valid server keys and remain dependent on
   provider availability and account quotas.
 
 ## Needs additional testing

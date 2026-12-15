@@ -1,6 +1,6 @@
 import { AppError } from "../core/errors/AppError.js";
 
-const SOURCE_LIMIT = 5;
+const SOURCE_LIMIT = 10;
 
 export function normalizeConversationSources(sources = [], { limit = SOURCE_LIMIT } = {}) {
   if (!Array.isArray(sources)) {

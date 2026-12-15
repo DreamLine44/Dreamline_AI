@@ -98,7 +98,7 @@ test("research status reports each configured provider and the semantic provider
     providerStatuses: [
       { id: "tavily", name: "Tavily Search", configured: true },
       { id: "exa", name: "Exa", configured: false },
-      { id: "brave", name: "Brave Search", configured: true }
+      { id: "duckduckgo", name: "DuckDuckGo (keyless)", configured: true }
     ],
     semanticSearchProvider: "exa",
     websiteExtractionConfigured: true,
@@ -180,7 +180,7 @@ test("live place research queries all configured search providers and returns at
         partial: true,
         providers: [
           { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
-          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+          { id: "duckduckgo", name: "DuckDuckGo (keyless)", status: "failed", resultCount: 0, errorCode: "DUCKDUCKGO_UNAVAILABLE" }
         ],
         sources: [{
           title: "Kotu pharmacy listing",
@@ -200,7 +200,7 @@ test("live place research queries all configured search providers and returns at
     assert.equal(data.partial, true);
     assert.deepEqual(data.providers.map(({ id, status }) => [id, status]), [
       ["exa", "searched"],
-      ["brave", "failed"]
+      ["duckduckgo", "failed"]
     ]);
     assert.equal(data.sources[0].provider, "exa");
     assert.match(data.sources[0].content, /near Kotu/);
@@ -227,7 +227,7 @@ test("job search fans out to configured providers and returns partial results wi
     providerStatuses: [
       { id: "tavily", name: "Tavily Search", configured: true },
       { id: "exa", name: "Exa", configured: true },
-      { id: "brave", name: "Brave Search", configured: false }
+      { id: "duckduckgo", name: "DuckDuckGo (keyless)", configured: false }
     ],
     async webSearch(query, { signal, providerId }) {
       calls.push({ query, providerId, signal });
@@ -418,7 +418,7 @@ test("search-only Deep Research stores the labeled report and provider/source at
         report: "# Live research findings\n\nThis contains live search snippets.",
         providers: [
           { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
-          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+          { id: "duckduckgo", name: "DuckDuckGo (keyless)", status: "failed", resultCount: 0, errorCode: "DUCKDUCKGO_UNAVAILABLE" }
         ],
         sources: [{
           title: "Current source",
@@ -444,7 +444,7 @@ test("search-only Deep Research stores the labeled report and provider/source at
     }]);
     assert.deepEqual(task.providers.map(({ id, status, errorCode }) => [id, status, errorCode]), [
       ["exa", "searched", undefined],
-      ["brave", "failed", "BRAVE_RATE_LIMITED"]
+      ["duckduckgo", "failed", "DUCKDUCKGO_UNAVAILABLE"]
     ]);
     assert.equal(JSON.stringify(task.sources).includes("Transient snippet content"), false);
   });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PlacesEngine } from "../../src/location/placesEngine.js";
+import { encodePlusCode } from "../../src/location/plusCode.js";
 
 function config(overrides = {}) {
   return {
@@ -539,6 +540,7 @@ test("reverse geocoding prefers LocationIQ as the single authoritative area sour
   assert.equal(result.provider, "locationiq");
   assert.equal(result.precision, "address");
   assert.match(result.label, /Market Road/);
+  assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
 });
 
 test("reverse geocoding falls back from LocationIQ to Geoapify, never TomTom", async () => {
@@ -644,6 +646,7 @@ test("precise reverse geocoding retains only the preferred provider area when no
   });
   assert.equal(result.provider, "locationiq");
   assert.match(result.label, /^Busumbala, Kombo North,/);
+  assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
   assert.equal("providerMatches" in result, false);
   await engine.reverseGeocode({
     latitude: 13.334268,
@@ -672,6 +675,30 @@ test("reverse-geocode cache does not merge nearby precise fixes", async () => {
   await engine.reverseGeocode({ latitude: 13.45001, longitude: -16.58001, precise: true });
   await engine.reverseGeocode({ latitude: 13.45004, longitude: -16.58004, precise: true });
   assert.equal(calls, 2);
+});
+
+test("non-precise cache hit recomputes the Plus Code for the requested coordinates", async () => {
+  let calls = 0;
+  const engine = new PlacesEngine({
+    config: config({ geoapifyApiKey: "", locationIqApiKey: "locationiq-test-key" }),
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({
+        address: {
+          suburb: "Busumbala",
+          city: "Busumbala",
+          country: "The Gambia",
+          country_code: "gm"
+        }
+      });
+    }
+  });
+  const first = await engine.reverseGeocode({ latitude: 13.45001, longitude: -16.58001, precise: false });
+  const second = await engine.reverseGeocode({ latitude: 13.45049, longitude: -16.58049, precise: false });
+  assert.equal(calls, 1, "both coordinates round to the same non-precise cache cell");
+  assert.equal(first.label, second.label);
+  assert.notEqual(first.plusCode, second.plusCode);
+  assert.equal(second.plusCode, encodePlusCode(13.45049, -16.58049));
 });
 
 test("provider URLs use approved hosts and every nearby lookup makes a fresh request", async () => {

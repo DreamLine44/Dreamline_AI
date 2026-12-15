@@ -146,7 +146,7 @@ Rate-limited models are not permanently removed; the existing health monitor app
 then makes them eligible again after the cooldown or successful probe.
 
 The allowlist applies to chat model routing, not to web research or page extraction. Configured
-Tavily, Exa, and Brave keys enable their search adapters alongside keyless DuckDuckGo. Firecrawl
+Tavily and Exa keys enable their search adapters alongside keyless DuckDuckGo. Firecrawl
 and Jina Reader are available for page extraction, and Tavily also powers asynchronous Deep
 Research when its key is configured. These provider calls are separate from free-only model
 selection and may consume provider credits or incur charges according to account settings.

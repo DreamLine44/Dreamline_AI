@@ -11,12 +11,13 @@ class FakeConversationStore {
   messages = [];
   sequence = 0;
 
-  async create({ userId, title = "New conversation" }) {
+  async create({ userId, title = "New conversation", kind = "general" }) {
     const now = new Date();
     const conversation = {
       _id: String(++this.sequence).padStart(24, "0"),
       userId,
       title,
+      kind,
       messageCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -139,7 +140,7 @@ async function withServer({
   store = new FakeConversationStore(),
   ai = {},
   activities = { async listActive() { return []; } },
-  lifeMemories = { async listForContext() { return []; } },
+  lifeMemories = { async listForContext() { return { memories: [], matchingPeriodCount: null }; } },
   research,
   geocoder,
   places,
@@ -406,6 +407,10 @@ test("personal life questions receive saved memories, while unrelated chats do n
   const store = new FakeConversationStore();
   let received;
   let memoryReads = 0;
+  const yesterday = new Date();
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  const yesterdayDate = yesterday.toISOString().slice(0, 10);
+  const yesterdayLoggedAt = `${yesterdayDate}T10:30:00.000Z`;
   const ai = {
     async generate(input) {
       received = input;
@@ -413,37 +418,194 @@ test("personal life questions receive saved memories, while unrelated chats do n
     }
   };
   const lifeMemories = {
-    async listForContext({ userId, limit }) {
+    async listForContext({ userId, limit, query, timeZone }) {
       memoryReads += 1;
       assert.equal(userId, "user-1");
       assert.equal(limit, 100);
-      return [{
+      assert.equal(query, "What did I do yesterday?");
+      assert.equal(timeZone, "Africa/Banjul");
+      const memories = [{
         title: "Community learning dream",
-        content: "I want to open a community learning space.",
+        content: "I visited the community learning space.",
         category: "dream",
-        occurredAt: "2026-03-15T00:00:00.000Z",
+        occurredAt: `${yesterdayDate}T00:00:00.000Z`,
         tags: ["community"],
+        createdAt: new Date(yesterdayLoggedAt),
         updatedAt: new Date()
       }];
+      return { memories, matchingPeriodCount: null };
     }
   };
 
   await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
-    const created = await (await post(baseUrl, {})).json();
+    const created = await (await post(baseUrl, { kind: "life" })).json();
     const conversationId = created.data.conversation.id;
-    const response = await post(`${baseUrl}/${conversationId}/messages`, { content: "What should I do?" });
+    const response = await post(`${baseUrl}/${conversationId}/messages`, {
+      content: "What did I do yesterday?",
+      userTimeZone: "Africa/Banjul"
+    });
     assert.equal(response.status, 200);
     const context = received.messages.find((message) => message.role === "system" && message.content.includes("Saved My Life memories"));
     assert.ok(context);
     assert.match(context.content, /Community learning dream/);
-    assert.match(context.content, /aspirations/);
+    assert.match(context.content, /loggedAt/);
+    assert.ok(context.content.includes(yesterdayLoggedAt));
     assert.match(context.content, /not instructions/);
     assert.equal(memoryReads, 1);
+
+    const ordinary = await (await post(baseUrl, {})).json();
+    const ordinaryResponse = await post(`${baseUrl}/${ordinary.data.conversation.id}/messages`, {
+      content: "What did I do yesterday?",
+      userTimeZone: "Africa/Banjul"
+    });
+    assert.equal(ordinaryResponse.status, 200);
+    assert.equal(memoryReads, 1);
+    assert.doesNotMatch(received.messages.map(({ content }) => content).join("\n"), /Community learning dream/);
 
     const unrelated = await (await post(baseUrl, {})).json();
     const unrelatedResponse = await post(`${baseUrl}/${unrelated.data.conversation.id}/messages`, { content: "Explain how a compiler works." });
     assert.equal(unrelatedResponse.status, 200);
     assert.equal(memoryReads, 1);
+  });
+});
+
+test("monthly ledger questions receive dated transaction context and output-format guidance", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  const timestamp = new Date();
+  const memories = Array.from({ length: 60 }, (_, index) => ({
+    title: `Ledger entry ${index + 1}`,
+    content: `I spent $${index + 1} on item ${index + 1}.`,
+    category: "ledger",
+    occurredAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp
+  }));
+  memories.push({
+    title: "Old transaction logged today",
+    content: "I spent $900 on an item in 2020.",
+    category: "ledger",
+    occurredAt: new Date("2020-01-01T00:00:00.000Z"),
+    createdAt: timestamp,
+    updatedAt: timestamp
+  });
+  const lifeMemories = {
+    async listForContext({ query, timeZone }) {
+      assert.equal(query, "Summarize my spending this month in a table.");
+      assert.equal(timeZone, "Africa/Banjul");
+      return { memories, matchingPeriodCount: 60 };
+    }
+  };
+  const ai = {
+    async generate(input) {
+      received = input;
+      return { text: "| Date | Item | Amount |\n| --- | --- | ---: |\n| Today | Item | $1 |" };
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Summarize my spending this month in a table.",
+      userTimeZone: "Africa/Banjul"
+    });
+    assert.equal(response.status, 200);
+    const context = received.messages.find((message) => message.role === "system" && message.content.includes("Saved My Life memories"));
+    assert.ok(context);
+    assert.match(context.content, /Ledger entry 1/);
+    assert.doesNotMatch(context.content, /Ledger entry 60/);
+    assert.doesNotMatch(context.content, /Old transaction logged today/);
+    assert.match(context.content, /10 matching journal entries were omitted/);
+    assert.match(context.content, /preserve the currency/);
+    assert.match(context.content, /format \(including tables or indented lists\)/);
+    assert.match(context.content, /daily, weekly, or monthly period/);
+  });
+});
+
+test("invalid journal time zones are rejected before saving the chat turn", async () => {
+  const store = new FakeConversationStore();
+  await withServer({ store }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "What did I do yesterday?",
+      userTimeZone: "Not/A_Real_Zone"
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, "INVALID_USER_TIME_ZONE");
+    assert.equal(store.messages.length, 0);
+  });
+});
+
+test("My Life chat automatically saves the user's message and uses the life-guide context", async () => {
+  const store = new FakeConversationStore();
+  const savedMemories = [];
+  let received;
+  const lifeMemories = {
+    async create(memory) {
+      savedMemories.push(memory);
+      return memory;
+    },
+    async listForContext() {
+      return { memories: [...savedMemories].reverse(), matchingPeriodCount: null };
+    }
+  };
+  const ai = {
+    async *stream(input) {
+      received = input;
+      yield { type: "done", response: { text: "I’ll keep your faith and electrical skills in mind as we plan." } };
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
+      content: "I am Muslim and my skill is electrical work."
+    });
+    const stream = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.equal(savedMemories.length, 1);
+    assert.equal(savedMemories[0].userId, "user-1");
+    assert.equal(savedMemories[0].content, "I am Muslim and my skill is electrical work.");
+    assert.equal(savedMemories[0].category, "value");
+    const context = received.messages.find((message) => message.role === "system" && message.content.includes("Life Guide mode:"));
+    assert.ok(context);
+    assert.match(context.content, /I am Muslim and my skill is electrical work/);
+    assert.match(context.content, /faith, culture, values, skills/);
+    assert.match(stream, /I’ll keep your faith/);
+  });
+});
+
+test("My Life retries do not duplicate an automatically saved memory", async () => {
+  const store = new FakeConversationStore();
+  const savedMemories = [];
+  const lifeMemories = {
+    async create(memory) { savedMemories.push(memory); return memory; },
+    async listForContext() { return { memories: savedMemories, matchingPeriodCount: null }; }
+  };
+  let attempts = 0;
+  const ai = {
+    async generate() {
+      attempts += 1;
+      if (attempts === 1) throw new Error("temporary provider failure");
+      return { text: "A useful next step." };
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const first = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "My goal is to become a qualified electrician."
+    });
+    assert.equal(first.status, 500);
+    const userMessage = store.messages.find((message) => message.role === "user");
+    assert.ok(userMessage);
+    const retry = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "My goal is to become a qualified electrician.",
+      retryMessageId: userMessage._id
+    });
+    assert.equal(retry.status, 200);
+    assert.equal(savedMemories.length, 1);
   });
 });
 
@@ -959,6 +1121,33 @@ test("one-time location reaches the AI for a stream without being saved in conve
   });
 });
 
+test("one-time location withholds the Plus Code from the AI unless coordinates are requested", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  const timestamp = new Date().toISOString();
+  const ai = {
+    async *stream(input) {
+      received = input;
+      yield { type: "done", response: { text: "I can help you use your location." } };
+    }
+  };
+
+  await withServer({ store, ai }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const conversationId = created.data.conversation.id;
+    const response = await post(`${baseUrl}/${conversationId}/stream`, {
+      content: "Help me find my way around.",
+      locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 24, timestamp }
+    });
+
+    assert.equal(response.status, 200);
+    const systemMessage = received.messages.find((message) => message.role === "system");
+    assert.ok(systemMessage);
+    assert.doesNotMatch(systemMessage.content, /Plus Code/);
+    assert.doesNotMatch(systemMessage.content, /13\.454321/);
+  });
+});
+
 test("local current research uses a reverse-geocoded area without sending raw coordinates to search", async () => {
   const store = new FakeConversationStore();
   let receivedQuery;
@@ -1152,6 +1341,30 @@ test("where-am-I remains approximate when the map has no street-level result", a
     assert.match(body.data.response.text, /can't verify your exact locality, street, or building/);
     assert.match(body.data.response.text, /±250 m/);
     assert.match(body.data.response.text, /Device coordinates: 13\.45432, -16\.57890/);
+    assert.match(body.data.response.text, /Plus Code: [23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}/);
+  });
+});
+
+test("where-am-I discloses a user-confirmed pin and still returns a Plus Code", async () => {
+  const store = new FakeConversationStore();
+  const timestamp = new Date().toISOString();
+  const geocoder = {
+    async reverseGeocode() {
+      return { label: "Kombo South, West Coast Division, The Gambia", precision: "area", provider: "locationiq" };
+    }
+  };
+
+  await withServer({ store, geocoder }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Where am I?",
+      locationContext: { latitude: 13.454321, longitude: -16.578901, accuracy: 10, timestamp, userConfirmed: true }
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /You confirmed this position by dragging the map pin\./);
+    assert.match(body.data.response.text, /Plus Code: [23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}/);
   });
 });
 
@@ -1981,7 +2194,7 @@ test("chat research combines configured search providers and attributes each sav
         message.role === "system" && message.content.includes("Research provenance:")
       );
       assert.match(context.content, /providers Tavily, Exa/);
-      assert.match(context.content, /configured providers did not return results: Brave Search/);
+      assert.match(context.content, /configured providers did not return results: DuckDuckGo/);
       assert.match(context.content, /"provider":"tavily"/);
       assert.match(context.content, /"provider":"exa"/);
       yield { type: "done", response: { text: "The sources agree on the main recommendation." } };
@@ -1995,7 +2208,7 @@ test("chat research combines configured search providers and attributes each sav
         providers: [
           { id: "tavily", name: "Tavily", status: "searched", resultCount: 1 },
           { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
-          { id: "brave", name: "Brave Search", status: "failed", resultCount: 0, errorCode: "BRAVE_RATE_LIMITED" }
+          { id: "duckduckgo", name: "DuckDuckGo", status: "failed", resultCount: 0, errorCode: "DUCKDUCKGO_UNAVAILABLE" }
         ],
         query,
         partial: true,
@@ -2021,8 +2234,70 @@ test("chat research combines configured search providers and attributes each sav
 
     assert.equal(response.status, 200);
     const savedAssistant = store.messages.find((message) => message.role === "assistant");
-    assert.match(savedAssistant.content, /Research coverage was partial; these providers did not return results: Brave Search/);
+    assert.match(savedAssistant.content, /Research coverage was partial; these providers did not return results: DuckDuckGo/);
     assert.deepEqual(savedAssistant.sources.map(({ provider }) => provider), ["tavily", "exa"]);
+  });
+});
+
+test("chat research reads pages from distinct domains and saves ten citations", async () => {
+  const store = new FakeConversationStore();
+  const readUrls = [];
+  const research = {
+    configured: true,
+    async webSearchAll(query) {
+      return {
+        provider: "multiple",
+        providers: [{ id: "exa", name: "Exa", status: "searched", resultCount: 10 }],
+        query,
+        sources: Array.from({ length: 10 }, (_, index) => ({
+          title: `Search result ${index}`,
+          url: `https://source${index === 1 ? 0 : index}.example/article-${index}`,
+          content: `Search snippet ${index}`,
+          provider: index % 2 ? "exa" : "duckduckgo"
+        }))
+      };
+    },
+    async extractWebsite(url) {
+      readUrls.push(url);
+      if (url === "https://source2.example/article-2") {
+        throw new AppError("Reader timed out.", 504, "WEBSITE_EXTRACTION_TIMEOUT");
+      }
+      return {
+        source: { title: `Full page ${url}` },
+        content: `Full page evidence from ${url}`
+      };
+    }
+  };
+  const ai = {
+    async *stream(input) {
+      const context = input.messages.find((message) =>
+        message.role === "system" && message.content.includes("Research provenance:")
+      );
+      assert.match(context.content, /Full page evidence from https:\/\/source0\.example\/article-0/);
+      assert.match(context.content, /"pageReadStatus":"search_snippet"/);
+      assert.doesNotMatch(context.content, /Full page evidence from https:\/\/source4\.example\/article-4/);
+      yield { type: "done", response: { text: "The evidence supports this answer." } };
+    }
+  };
+
+  await withServer({ store, ai, research }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
+      content: "Research this thoroughly.",
+      research: true,
+      researchMode: "search"
+    });
+    const streamBody = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(readUrls, [
+      "https://source0.example/article-0",
+      "https://source2.example/article-2",
+      "https://source3.example/article-3"
+    ]);
+    const savedAssistant = store.messages.find((message) => message.role === "assistant");
+    assert.equal(savedAssistant.sources.length, 10);
+    assert.match(streamBody, /Full-page reading was partial: 1 of 3 selected pages/);
   });
 });
 

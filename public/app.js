@@ -458,7 +458,7 @@ function updateResearchControls() {
 
 function updateResearchStatus() {
   if (!researchConfigured) {
-    researchStatus.textContent = "Web research unavailable. Configure TAVILY_API_KEY, EXA_API_KEY, or BRAVE_SEARCH_API_KEY on the server.";
+    researchStatus.textContent = "Web research unavailable. Configure TAVILY_API_KEY or EXA_API_KEY, or check keyless DuckDuckGo availability.";
     return;
   }
   const providerNames = webSearchProviders.map((provider) => provider.name);

@@ -5,10 +5,11 @@ import { asyncHandler } from "../../core/middleware/asyncHandler.js";
 import { createRateLimiter } from "../../core/middleware/rateLimit.js";
 import { requireAuth } from "../../auth/auth.middleware.js";
 import { LIFE_MEMORY_CATEGORIES } from "../../database/models/LifeMemory.js";
+import { isSensitiveLifeContent } from "../../life/autoLifeMemory.js";
 import { mongoLifeMemoryStore } from "../../life/lifeMemory.store.js";
 
 const TITLE_MAX = 120;
-const CONTENT_MAX = 3000;
+const CONTENT_MAX = 32_000;
 const TAG_MAX = 8;
 const TAG_LENGTH_MAX = 40;
 const LIST_MAX = 100;
@@ -78,6 +79,16 @@ function validateMemory(body, { partial = false } = {}) {
       throw new AppError(`tags must contain up to ${TAG_MAX} non-empty strings of at most ${TAG_LENGTH_MAX} characters.`, 400, "INVALID_LIFE_MEMORY");
     }
     changes.tags = [...new Set(body.tags.map((tag) => tag.trim()))];
+  }
+  const submittedText = [changes.title, changes.content, ...(changes.tags ?? [])]
+    .filter(Boolean)
+    .join(" ");
+  if (isSensitiveLifeContent(submittedText)) {
+    throw new AppError(
+      "Life memory details must not include passwords, payment card details, or bank/account identifiers.",
+      400,
+      "SENSITIVE_LIFE_MEMORY"
+    );
   }
   if (partial && Object.keys(changes).length === 0) {
     throw new AppError("Provide at least one life memory field to update.", 400, "INVALID_LIFE_MEMORY");

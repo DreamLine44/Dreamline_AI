@@ -43,11 +43,10 @@ test("Tavily Search key is optional and loaded from the server environment", () 
   assert.equal(JSON.parse(result.out).tavilyApiKey, "tavily-test-key");
 });
 
-test("Exa and Brave Search keys are optional and loaded from the server environment", () => {
-  const result = loadEnv({ EXA_API_KEY: "exa-test-key", BRAVE_SEARCH_API_KEY: "brave-test-key" });
+test("Exa Search key is optional and loaded from the server environment", () => {
+  const result = loadEnv({ EXA_API_KEY: "exa-test-key" });
   assert.equal(result.ok, true, result.err);
   assert.equal(JSON.parse(result.out).exaApiKey, "exa-test-key");
-  assert.equal(JSON.parse(result.out).braveSearchApiKey, "brave-test-key");
 });
 
 test("OpenWeather key is optional and loaded from the server environment", () => {

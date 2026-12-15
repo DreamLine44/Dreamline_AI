@@ -41,8 +41,8 @@ const conversationMessageSchema = new mongoose.Schema({
     type: [sourceSchema],
     default: [],
     validate: {
-      validator: (sources) => sources.length <= 5,
-      message: "A message may include at most five research sources."
+      validator: (sources) => sources.length <= 10,
+      message: "A message may include at most ten research sources."
     }
   }
 }, { timestamps: { createdAt: true, updatedAt: false }, versionKey: false });

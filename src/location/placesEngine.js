@@ -1,6 +1,7 @@
 import { AppError } from "../core/errors/AppError.js";
 import { fetchProviderJson } from "../research/providerHttp.js";
 import { GooglePlacesNearbyService } from "./googlePlacesNearby.js";
+import { encodePlusCode } from "./plusCode.js";
 
 const MAX_RESULTS = 20;
 const MAX_PROVIDER_RESULTS = 50;
@@ -256,7 +257,7 @@ function normalizeLocationIqPlaces(payload, category, origin, radiusMeters) {
   }).sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, MAX_PROVIDER_RESULTS);
 }
 
-function locationFromParts(parts, { provider, precise, countryCode = null }) {
+function locationFromParts(parts, { provider, precise, countryCode = null, latitude, longitude }) {
   const locality = cleanText(parts.locality);
   const administrativeArea = cleanText(parts.administrativeArea);
   const region = cleanText(parts.region);
@@ -268,10 +269,12 @@ function locationFromParts(parts, { provider, precise, countryCode = null }) {
   const neighbourhood = precise ? cleanText(parts.neighbourhood) : null;
   const label = [...new Set([street, neighbourhood, locality, administrativeArea, region, country].filter(Boolean))].join(", ");
   if (!label) return null;
+  const plusCode = encodePlusCode(latitude, longitude);
   return {
     label,
     precision: street ? "address" : "area",
     provider,
+    ...(plusCode ? { plusCode } : {}),
     ...(locality ? { locality } : {}),
     ...(administrativeArea ? { administrativeArea } : {}),
     ...(street ? { street } : {}),
@@ -292,7 +295,7 @@ function locationFromParts(parts, { provider, precise, countryCode = null }) {
   };
 }
 
-function normalizeGeoapifyLocation(payload, precise) {
+function normalizeGeoapifyLocation(payload, precise, latitude, longitude) {
   const item = payload?.results?.[0] ?? payload?.features?.[0]?.properties;
   if (!item || typeof item !== "object") return null;
   return locationFromParts({
@@ -303,10 +306,10 @@ function normalizeGeoapifyLocation(payload, precise) {
     road: item.street,
     houseNumber: item.housenumber,
     neighbourhood: item.suburb || item.neighbourhood || item.quarter || item.locality
-  }, { provider: "geoapify", precise, countryCode: item.country_code?.toUpperCase?.() ?? null });
+  }, { provider: "geoapify", precise, countryCode: item.country_code?.toUpperCase?.() ?? null, latitude, longitude });
 }
 
-function normalizeLocationIqLocation(payload, precise) {
+function normalizeLocationIqLocation(payload, precise, latitude, longitude) {
   const address = payload?.address;
   if (!address || typeof address !== "object") return null;
   return locationFromParts({
@@ -317,10 +320,10 @@ function normalizeLocationIqLocation(payload, precise) {
     road: address.road ?? address.pedestrian ?? address.residential,
     houseNumber: address.house_number,
     neighbourhood: address.neighbourhood || address.suburb || address.quarter || address.locality
-  }, { provider: "locationiq", precise, countryCode: address.country_code?.toUpperCase?.() ?? null });
+  }, { provider: "locationiq", precise, countryCode: address.country_code?.toUpperCase?.() ?? null, latitude, longitude });
 }
 
-function normalizeTomTomLocation(payload, precise) {
+function normalizeTomTomLocation(payload, precise, latitude, longitude) {
   const address = payload?.addresses?.[0]?.address;
   if (!address || typeof address !== "object") return null;
   return locationFromParts({
@@ -331,7 +334,7 @@ function normalizeTomTomLocation(payload, precise) {
     road: address.streetName,
     houseNumber: address.streetNumber,
     neighbourhood: address.municipalitySubdivision || address.localName
-  }, { provider: "tomtom", precise, countryCode: address.countryCode });
+  }, { provider: "tomtom", precise, countryCode: address.countryCode, latitude, longitude });
 }
 
 function mapHttpError(provider, status) {
@@ -695,7 +698,7 @@ export class PlacesEngine {
     }).toString();
     return normalizeGeoapifyLocation(await this.#fetchJson("geoapify", url.href, {
       signal, operation: "reverse", deadline
-    }), precise);
+    }), precise, latitude, longitude);
   }
 
   async #reverseLocationIq({ latitude, longitude, precise, signal, deadline }) {
@@ -711,7 +714,7 @@ export class PlacesEngine {
     }).toString();
     return normalizeLocationIqLocation(await this.#fetchJson("locationiq", url.href, {
       signal, operation: "reverse", deadline
-    }), precise);
+    }), precise, latitude, longitude);
   }
 
   async #reverseTomTom({ latitude, longitude, precise, signal, deadline }) {
@@ -728,7 +731,7 @@ export class PlacesEngine {
     }).toString();
     return normalizeTomTomLocation(await this.#fetchJson("tomtom", url.href, {
       signal, operation: "reverse", deadline
-    }), precise);
+    }), precise, latitude, longitude);
   }
 
   async reverseGeocode({ latitude, longitude, precise = false, signal }) {
@@ -743,7 +746,10 @@ export class PlacesEngine {
       cacheCoordinate(precise ? longitude : Number(longitude.toFixed(3))), precise
     ]);
     const cached = this.#cacheGet(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      const plusCode = encodePlusCode(latitude, longitude);
+      return plusCode ? { ...cached, plusCode } : cached;
+    }
     const providers = this.#reverseProviders();
     if (!providers.length && !this.nominatim) {
       throw new AppError("No reverse-geocoding provider is configured. Enable OpenStreetMap fallback or configure a provider API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");

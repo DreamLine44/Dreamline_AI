@@ -181,7 +181,6 @@ export const env = Object.freeze({
   mongoServerSelectionTimeoutMs: readInt("MONGODB_SERVER_SELECTION_TIMEOUT_MS", 15000, { min: 1000, max: 60000 }),
   tavilyApiKey: readString("TAVILY_API_KEY"),
   exaApiKey: readString("EXA_API_KEY"),
-  braveSearchApiKey: readString("BRAVE_SEARCH_API_KEY"),
   firecrawlApiKey: readString("FIRECRAWL_API_KEY"),
   jinaApiKey: readString("JINA_API_KEY"),
   openWeatherEnabled,

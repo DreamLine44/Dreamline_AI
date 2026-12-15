@@ -199,8 +199,10 @@ message search, pin/archive/restore, and message edit/delete operations. Convers
 collections, with owner-scoped indexes and bounded cursor pagination. Reads and mutations always
 filter by the authenticated user; an unknown or another user's conversation returns the same 404.
 
-Assistant research citations are separately persisted as up to five normalized HTTPS source records
+Assistant research citations are separately persisted as up to ten normalized HTTPS source records
 on the assistant message. They are returned in history and are not appended to the response body.
+For search-mode chat, pages from up to three distinct source domains are read through the configured
+bounded website extractor; failures preserve the search snippets and are disclosed in the answer.
 Older messages without source metadata remain valid.
 
 `POST /:id/messages` accepts a text `content` field plus supported generation options. It stores the

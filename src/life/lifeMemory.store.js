@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { LifeMemory } from "../database/models/LifeMemory.js";
+import { lifeMemoryDateRangeForQuery } from "./lifeMemoryDates.js";
 
 const objectId = (id) => mongoose.isValidObjectId(id) ? new mongoose.Types.ObjectId(String(id)) : null;
 
@@ -16,13 +17,47 @@ export class MongoLifeMemoryStore {
     return LifeMemory.find(query).sort({ _id: -1 }).limit(limit).lean();
   }
 
-  listForContext({ userId, limit = 40 } = {}) {
+  listForContext({ userId, limit = 40, query, timeZone = "UTC" } = {}) {
     const owner = objectId(userId);
-    if (!owner) return [];
-    return LifeMemory.find({ userId: owner })
-      .sort({ updatedAt: -1, _id: -1 })
-      .limit(limit)
-      .lean();
+    if (!owner) return { memories: [], matchingPeriodCount: null };
+    const range = lifeMemoryDateRangeForQuery(query, new Date(), timeZone);
+    const periodFilter = range ? {
+      userId: owner,
+      $or: [
+        { occurredAt: { $gte: range.occurredStart, $lt: range.occurredEnd } },
+        {
+          occurredAt: null,
+          createdAt: { $gte: range.start, $lt: range.end }
+        }
+      ]
+    } : null;
+    const lookups = [
+      LifeMemory.find({ userId: owner })
+        .sort({ updatedAt: -1, _id: -1 })
+        .limit(limit)
+        .lean(),
+      LifeMemory.find({ userId: owner, category: { $in: ["profile", "value", "preference", "health"] } })
+        .sort({ updatedAt: -1, _id: -1 })
+        .limit(40)
+        .lean()
+    ];
+    if (periodFilter) {
+      lookups.push(
+        LifeMemory.find(periodFilter)
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(100)
+          .lean(),
+        LifeMemory.countDocuments(periodFilter)
+      );
+    }
+    return Promise.all(lookups).then(([recent, foundations, dated = [], matchingPeriodCount = null]) => {
+      const byId = new Map();
+      for (const memory of [...foundations, ...recent, ...dated]) byId.set(String(memory._id), memory);
+      return {
+        memories: [...byId.values()],
+        matchingPeriodCount
+      };
+    });
   }
 
   async create({ userId, ...fields }) {

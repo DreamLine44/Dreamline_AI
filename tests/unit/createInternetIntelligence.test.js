@@ -9,7 +9,6 @@ test("keyless search and Jina remain available without optional provider credent
   assert.deepEqual(service.providerStatuses, [
     { id: "tavily", name: "Tavily Search", configured: false },
     { id: "exa", name: "Exa", configured: false },
-    { id: "brave", name: "Brave Search", configured: false },
     { id: "duckduckgo", name: "DuckDuckGo (keyless)", configured: true }
   ]);
   assert.deepEqual(service.websiteExtractionStatuses, [
@@ -25,7 +24,6 @@ test("all supplied API keys configure their existing adapters without appearing 
     config: {
       tavilyApiKey: "tavily-test-secret",
       exaApiKey: "exa-test-secret",
-      braveSearchApiKey: "brave-test-secret",
       firecrawlApiKey: "firecrawl-test-secret",
       jinaApiKey: "jina-test-secret"
     }
@@ -41,7 +39,7 @@ test("all supplied API keys configure their existing adapters without appearing 
   assert.equal(service.websiteExtractionStatuses.every((provider) => provider.configured), true);
   assert.equal(service.deepResearchConfigured, true);
   assert.equal(service.deepResearchProvider.id, "tavily");
-  for (const secret of ["tavily-test-secret", "exa-test-secret", "brave-test-secret", "firecrawl-test-secret", "jina-test-secret"]) {
+  for (const secret of ["tavily-test-secret", "exa-test-secret", "firecrawl-test-secret", "jina-test-secret"]) {
     assert.equal(diagnostics.includes(secret), false);
   }
 });

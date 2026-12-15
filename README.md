@@ -46,30 +46,43 @@ a conversational companion combined with an authorized tool-using assistant.
 - **Account activity tracking**: save plans and projects, update their status, and let DreamLine AI
   use active tracked items as context in future conversations. Activities are owner-scoped in
   MongoDB; the user controls when items are added, edited, completed, or deleted.
-- **My Life memory**: save personal context such as values, preferences, experiences, milestones,
-  dreams, goals, and reflections in a private, owner-scoped MongoDB collection. Add entries directly
-  or use **Save to My Life** on a chat message; review, edit, and delete entries from the My Life
-  page. Only life-planning requests retrieve relevant saved entries, and those entries are sent to
-  the configured AI provider for that response. Conversations are not silently scanned, and saved
-  memories are not used by DreamLine to fine-tune models; the configured AI provider's data-
-  handling terms still apply. The assistant must treat future predictions as uncertain scenarios,
-  not facts, and keep decisions with the user.
+- **My Life Guide**: chat naturally in the dedicated My Life tab and personal statements are
+  automatically saved as private, owner-scoped journal memories, including health and hygiene
+  details, daily activities, places visited, purchases, experiences, values, preferences, goals,
+  dreams, and plans. Each entry records when it was written; explicit ISO or month-name dates with
+  a year and stated relative event dates such as today or yesterday are also indexed. Questions
+  about weekdays, today, yesterday, this/last week, this/last month, or a stated date retrieve up
+  to 100 matching entries from that period. Regular conversations are not automatically scanned or
+  saved. Review, edit, and delete memories from the My Life memories page. Life Guide
+  replies use relevant saved context to tailor practical guidance. Memories are only retrieved
+  inside the dedicated My Life conversation and are not added to regular-chat prompts. Apparent
+  credentials and payment details are not saved.
+  Stated spending, income, bills, and purchases can be kept as ledger notes; totals use only clearly
+  stated amounts in the same currency, and summaries disclose when a period exceeds the context
+  limit. The browser's IANA time zone resolves relative date requests; logged timestamps remain UTC
+  in storage.
+  Relevant memories are sent to the configured AI provider to answer, and the provider's
+  data-handling terms still apply. Memories are not used by DreamLine to fine-tune models. Health
+  entries are self-reported, not verified diagnoses; future predictions are uncertain scenarios,
+  not facts, and the assistant should support the user's agency rather than claim human or
+  religious authority.
 - **Web research**: use **Research next message** for one-time consent, or enable the per-account
   **Auto-search when useful** preference. Automatic mode searches for current facts or explicit
   requests for online evidence, but skips greetings and ordinary stable/general questions. It
-  queries every configured Tavily, Exa, Brave, and keyless DuckDuckGo provider in parallel so results
+  queries every configured Tavily and Exa provider plus keyless DuckDuckGo in parallel so results
   can be compared; failed providers are reported as partial coverage. A provider can be pinned with
   `researchProvider`, in which case only that provider is queried. The preference is stored in this browser
   for the signed-in account and is off by default. Requests to summarize/read one explicitly linked
   HTTPS page prefer Firecrawl and fall back to Jina Reader; PDFs prefer Jina.
   API clients can set `researchMode` to `search` or `extract`, and may pin a provider with
-  `researchProvider` for search mode. Up to ten deduplicated HTTPS sources, bounded snippets, and
-  available publication dates are passed to the configured AI provider; up to five validated source
-  links are saved with the response. Response metadata records each source provider and retrieval
-  time; provider publication dates are reported as unverified metadata. Sources
-  without usable snippets are rejected before AI generation. Up to five validated HTTPS source
-  links are saved separately with each researched assistant message and displayed in a collapsible
-  source list; they are not appended to the answer text. Detected
+  `researchProvider` for search mode. Up to ten deduplicated HTTPS sources and available publication dates
+  are passed to the configured AI provider. For chat research, the top pages from up to three distinct
+  domains are read through the bounded, public-URL-validated page reader; other sources retain their
+  search snippets. Failed page reads are disclosed, and unread pages are not presented as full-page evidence.
+  Sources without usable snippets are rejected before AI generation. Up to ten validated HTTPS
+  source links, with provider and retrieval-time metadata, are saved separately with each researched
+  assistant message and displayed in a collapsible source list; they are not appended to the answer
+  text. Provider publication dates are reported as unverified metadata. Detected
   current-affairs or explicit online-search requests receive a clear in-chat notice when research is
   off; they are not sent to the AI to guess. A search with no usable evidence also cannot reach the
   AI model. Chat research is limited to 20 research-enabled requests per account per hour; one
@@ -510,7 +523,7 @@ current information, local discovery questions, and direct requests for online e
 questions, greetings, and writing help do not. With `"research": true`, `"researchMode"` may be
 `"search"`, `"extract"`, or `"auto"` (the default); auto mode extracts a single linked page when
 the message asks to read, summarize, analyze, or review it. Explicit extraction requires exactly
-one HTTPS URL. `"researchProvider"` may pin `"tavily"`, `"exa"`, `"brave"`, or `"duckduckgo"`; a
+one HTTPS URL. `"researchProvider"` may pin `"tavily"`, `"exa"`, or `"duckduckgo"`; a
 pinned provider does not fail over.
 
 Automatic search runs configured providers in parallel and combines/deduplicates their results.
@@ -529,7 +542,7 @@ the app does not send a location-based query and the assistant is expected to re
 instead of substituting IP location.
 Source URLs are normalized and deduplicated; available publication dates are retained as
 provider-reported metadata, not independently verified. Search results and extracted content are
-transient. Tavily, Exa, Brave, and Firecrawl are used when their server-side keys are configured;
+transient. Tavily, Exa, and Firecrawl are used when their server-side keys are configured;
 Jina Reader works without a key and can use `JINA_API_KEY` when supplied. The separate asynchronous
 Tavily Deep Research endpoint also requires `TAVILY_API_KEY`. These APIs can consume free-tier
 quotas or be billed depending on provider-account settings. Research/extraction are opt-in, and

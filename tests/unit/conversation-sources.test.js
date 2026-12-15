@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import { ConversationMessage } from "../../src/database/models/ConversationMessage.js";
 import { normalizeConversationSources } from "../../src/conversations/sources.js";
 
-test("conversation sources are normalized, deduplicated and limited to five HTTPS links", () => {
+test("conversation sources are normalized, deduplicated and limited to ten HTTPS links", () => {
   const sources = normalizeConversationSources([
     {
       title: " Example ",
@@ -14,13 +14,13 @@ test("conversation sources are normalized, deduplicated and limited to five HTTP
       retrievedAt: "2026-01-03"
     },
     { title: "Duplicate", url: "https://example.com/article" },
-    ...Array.from({ length: 5 }, (_, index) => ({
+    ...Array.from({ length: 12 }, (_, index) => ({
       title: `Source ${index}`,
       url: `https://source${index}.example/article`
     }))
   ]);
 
-  assert.equal(sources.length, 5);
+  assert.equal(sources.length, 10);
   assert.deepEqual(sources[0], {
     title: "Example",
     url: "https://example.com/article",
@@ -91,14 +91,14 @@ test("conversation message schema preserves valid source provenance", () => {
   assert.equal(message.sources[0].retrievedAt, "2026-01-03T00:00:00.000Z");
 });
 
-test("conversation message schema rejects more than five or unsafe persisted sources", () => {
+test("conversation message schema rejects more than ten or unsafe persisted sources", () => {
   const overLimit = new ConversationMessage({
     userId: new mongoose.Types.ObjectId(),
     conversationId: new mongoose.Types.ObjectId(),
     sequence: 1,
     role: "assistant",
     content: "Response",
-    sources: Array.from({ length: 6 }, (_, index) => ({
+    sources: Array.from({ length: 11 }, (_, index) => ({
       title: `Source ${index}`,
       url: `https://source${index}.example/`,
       domain: `source${index}.example`

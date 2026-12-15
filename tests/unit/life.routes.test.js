@@ -125,3 +125,59 @@ test("life memory input and pagination are strictly bounded", async () => {
     assert.equal((await invalidQuery.json()).error.code, "INVALID_LIFE_MEMORY_QUERY");
   });
 });
+
+test("life memory API rejects sensitive content on both create and update", async () => {
+  const store = new FakeLifeMemoryStore();
+  await withServer(store, async (baseUrl) => {
+    const sensitiveCreate = await request(baseUrl, "POST", {
+      title: "My password is hunter2",
+      content: "A private note.",
+      category: "reflection"
+    });
+    assert.equal(sensitiveCreate.status, 400);
+    assert.equal((await sensitiveCreate.json()).error.code, "SENSITIVE_LIFE_MEMORY");
+    const sensitiveTag = await request(baseUrl, "POST", {
+      title: "Private details",
+      content: "A private note.",
+      category: "reflection",
+      tags: ["1234567890123456"]
+    });
+    assert.equal(sensitiveTag.status, 400);
+    assert.equal((await sensitiveTag.json()).error.code, "SENSITIVE_LIFE_MEMORY");
+    const sensitiveContent = await request(baseUrl, "POST", {
+      title: "Credentials",
+      content: "My password is hunter2",
+      category: "reflection"
+    });
+    assert.equal(sensitiveContent.status, 400);
+    assert.equal((await sensitiveContent.json()).error.code, "SENSITIVE_LIFE_MEMORY");
+
+    const created = await request(baseUrl, "POST", {
+      title: "Safe note",
+      content: "I am learning electrical work.",
+      category: "profile"
+    });
+    const memory = (await created.json()).data.memory;
+    const sensitiveUpdate = await request(`${baseUrl}/${memory.id}`, "PATCH", {
+      content: "My bank account is 123456789."
+    });
+    assert.equal(sensitiveUpdate.status, 400);
+    assert.equal((await sensitiveUpdate.json()).error.code, "SENSITIVE_LIFE_MEMORY");
+    assert.equal(store.rows[0].content, "I am learning electrical work.");
+  });
+});
+
+test("life memory API accepts health, hygiene, activity, and purchase journal categories", async () => {
+  const store = new FakeLifeMemoryStore();
+  await withServer(store, async (baseUrl) => {
+    for (const category of ["health", "hygiene", "activity", "purchase"]) {
+      const response = await request(baseUrl, "POST", {
+        title: `A ${category} note`,
+        content: "A private note from My Life Guide.",
+        category
+      });
+      assert.equal(response.status, 201);
+      assert.equal((await response.json()).data.memory.category, category);
+    }
+  });
+});
