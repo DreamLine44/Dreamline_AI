@@ -67,6 +67,9 @@ export function createErrorHandler({ isProduction }) {
     if (res.headersSent) return next(error);
 
     const { statusCode, code, message, details } = normalize(error);
+    const responseMessage = req.lifeMemorySaved === true && statusCode >= 500
+      ? `${message} Your note was saved to My Life, but the AI could not answer this time.`
+      : message;
 
     if (statusCode >= 500) {
       // Compact server metadata goes to logs; messages and stacks never go into structured logs.
@@ -83,7 +86,7 @@ export function createErrorHandler({ isProduction }) {
       success: false,
       error: {
         code,
-        message,
+        message: responseMessage,
         ...(details ? { details } : {}),
         ...(!isProduction && statusCode >= 500 ? { debugMessage: error?.message } : {})
       },

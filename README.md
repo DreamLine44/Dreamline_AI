@@ -47,15 +47,16 @@ a conversational companion combined with an authorized tool-using assistant.
   use active tracked items as context in future conversations. Activities are owner-scoped in
   MongoDB; the user controls when items are added, edited, completed, or deleted.
 - **My Life Guide**: chat naturally in the dedicated My Life tab and personal statements are
-  automatically saved as private, owner-scoped journal memories, including health and hygiene
-  details, daily activities, places visited, purchases, experiences, values, preferences, goals,
-  dreams, and plans. Each entry records when it was written; explicit ISO or month-name dates with
-  a year and stated relative event dates such as today or yesterday are also indexed. Questions
-  about weekdays, today, yesterday, this/last week, this/last month, or a stated date retrieve up
-  to 100 matching entries from that period. Regular conversations are not automatically scanned or
-  saved. Review, edit, and delete memories from the My Life memories page. Life Guide
-  replies use relevant saved context to tailor practical guidance. Memories are only retrieved
-  inside the dedicated My Life conversation and are not added to regular-chat prompts. Apparent
+  automatically saved as private, owner-scoped journal memories, including identity and confirmed
+  social profiles, health and hygiene details, daily activities, places visited, purchases,
+  experiences, values, preferences, goals, dreams, and plans. Each entry records when it was written;
+  explicit dates and relative dates such as today, yesterday, tomorrow, and next week are indexed.
+  Questions about weekdays, today, yesterday, tomorrow, this/last/next week, this/last month, or a
+  stated date retrieve up to 100 matching entries from that period. Social-profile notes are the
+  user's own claims, not OAuth connections or external verification. Regular conversations are not
+  automatically scanned or saved. Review, edit, and delete memories from the My Life memories page.
+  Life Guide replies use relevant saved context to tailor practical guidance. Memories are only
+  retrieved inside the dedicated My Life conversation, never regular-chat prompts. Apparent
   credentials and payment details are not saved.
   Stated spending, income, bills, and purchases can be kept as ledger notes; totals use only clearly
   stated amounts in the same currency, and summaries disclose when a period exceeds the context

@@ -36,7 +36,7 @@ export class MongoLifeMemoryStore {
         .sort({ updatedAt: -1, _id: -1 })
         .limit(limit)
         .lean(),
-      LifeMemory.find({ userId: owner, category: { $in: ["profile", "value", "preference", "health"] } })
+      LifeMemory.find({ userId: owner, category: { $in: ["profile", "social", "value", "preference", "health"] } })
         .sort({ updatedAt: -1, _id: -1 })
         .limit(40)
         .lean()
@@ -60,9 +60,27 @@ export class MongoLifeMemoryStore {
     });
   }
 
-  async create({ userId, ...fields }) {
+  async create({ userId, sourceMessageId, ...fields }) {
     const owner = objectId(userId);
     if (!owner) return null;
+    const source = sourceMessageId === undefined || sourceMessageId === null
+      ? null
+      : objectId(sourceMessageId);
+    if (sourceMessageId !== undefined && sourceMessageId !== null && !source) {
+      throw new TypeError("sourceMessageId must be a valid message identifier.");
+    }
+    if (source) {
+      try {
+        return await LifeMemory.findOneAndUpdate(
+          { userId: owner, sourceMessageId: source },
+          { $setOnInsert: { userId: owner, sourceMessageId: source, ...fields } },
+          { upsert: true, returnDocument: "after", runValidators: true }
+        ).lean();
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+        return LifeMemory.findOne({ userId: owner, sourceMessageId: source }).lean();
+      }
+    }
     return (await LifeMemory.create({ userId: owner, ...fields })).toObject();
   }
 

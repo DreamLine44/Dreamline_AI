@@ -50,11 +50,31 @@ describe("life memories against a real MongoDB", { skip }, () => {
       content: "I wrote a journal note today.",
       category: "activity"
     });
+    const socialSourceMessageId = new mongoose.Types.ObjectId();
+    const socialProfile = await store.create({
+      userId,
+      sourceMessageId: socialSourceMessageId,
+      title: "Yes, that LinkedIn is really me",
+      content: "Yes, that LinkedIn is really me.",
+      category: "social",
+      occurredAt: new Date("2020-01-01T00:00:00.000Z")
+    });
+    const retriedSocialProfile = await store.create({
+      userId,
+      sourceMessageId: socialSourceMessageId,
+      title: "Duplicate retry",
+      content: "This retry must not create another memory.",
+      category: "social"
+    });
+    assert.equal(String(retriedSocialProfile._id), String(socialProfile._id));
+    assert.equal(retriedSocialProfile.content, socialProfile.content);
 
     assert.deepEqual(
       new Set((await store.listForContext({ userId })).memories.map(({ title }) => title)),
-      new Set(["Community learning space", "Today's journal note"])
+      new Set(["Community learning space", "Today's journal note", "Yes, that LinkedIn is really me"])
     );
+    const identityContext = await store.listForContext({ userId, query: "Who am I?" });
+    assert.ok(identityContext.memories.some(({ _id }) => String(_id) === String(socialProfile._id)));
     const marchJournal = await store.listForContext({
       userId,
       query: "What did I spend in March 2026?",
@@ -63,7 +83,7 @@ describe("life memories against a real MongoDB", { skip }, () => {
     assert.equal(marchJournal.matchingPeriodCount, 1);
     assert.deepEqual(
       new Set(marchJournal.memories.map(({ title }) => title)),
-      new Set(["Community learning space", "Today's journal note"])
+      new Set(["Community learning space", "Today's journal note", "Yes, that LinkedIn is really me"])
     );
     const todayJournal = await store.listForContext({
       userId,
@@ -74,7 +94,7 @@ describe("life memories against a real MongoDB", { skip }, () => {
     assert.ok(todayJournal.memories.some(({ title }) => title === "Today's journal note"));
     assert.deepEqual(
       new Set((await store.list({ userId, limit: 10 })).map(({ title }) => title)),
-      new Set(["Community learning space", "Today's journal note"])
+      new Set(["Community learning space", "Today's journal note", "Yes, that LinkedIn is really me"])
     );
     assert.equal(await store.update({
       userId,
@@ -84,5 +104,6 @@ describe("life memories against a real MongoDB", { skip }, () => {
     assert.equal(await store.delete({ userId, memoryId: privateMemory._id }), false);
     assert.equal(await store.delete({ userId, memoryId: dream._id }), true);
     assert.equal(await store.delete({ userId, memoryId: undatedNote._id }), true);
+    assert.equal(await store.delete({ userId, memoryId: socialProfile._id }), true);
   });
 });

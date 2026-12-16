@@ -5,6 +5,7 @@ import { isLifePlanningIntent } from "../../src/life/lifePlanningIntent.js";
 test("recognizes personal advice and future-planning requests", () => {
   for (const prompt of [
     "What should I do?",
+    "What should I do tomorrow?",
     "What will I do with my life?",
     "Help me plan my future",
     "Based on what you know about me, what is my next step?",

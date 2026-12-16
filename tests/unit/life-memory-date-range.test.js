@@ -68,3 +68,31 @@ test("journal recall resolves a daily, weekly, or monthly cadence to the current
   assert.equal(monthly.start.toISOString(), "2026-12-01T00:00:00.000Z");
   assert.equal(monthly.end.toISOString(), "2026-12-16T00:00:00.000Z");
 });
+
+test("journal recall resolves tomorrow, the day after, and next week in the user's time zone", () => {
+  assert.deepEqual(range("What should I do tomorrow?"), [
+    "2026-12-16T00:00:00.000Z",
+    "2026-12-17T00:00:00.000Z"
+  ]);
+  assert.deepEqual(range("What am I doing the day after tomorrow?"), [
+    "2026-12-17T00:00:00.000Z",
+    "2026-12-18T00:00:00.000Z"
+  ]);
+  assert.deepEqual(range("What is planned for next week?"), [
+    "2026-12-21T00:00:00.000Z",
+    "2026-12-28T00:00:00.000Z"
+  ]);
+  assert.deepEqual(range("What do I have planned next Friday?"), [
+    "2026-12-18T00:00:00.000Z",
+    "2026-12-19T00:00:00.000Z"
+  ]);
+
+  const localTomorrow = lifeMemoryDateRangeForQuery(
+    "What should I do tomorrow?",
+    new Date("2026-12-15T02:00:00.000Z"),
+    "America/Los_Angeles"
+  );
+  assert.equal(localTomorrow.start.toISOString(), "2026-12-15T08:00:00.000Z");
+  assert.equal(localTomorrow.end.toISOString(), "2026-12-16T08:00:00.000Z");
+  assert.equal(localTomorrow.occurredStart.toISOString(), "2026-12-15T00:00:00.000Z");
+});

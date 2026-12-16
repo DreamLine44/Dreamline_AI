@@ -13,8 +13,31 @@ test("life chat memories preserve the user's own words and categorize personal c
   assert.equal(createAutoLifeMemory("I dream of opening a community workshop.").category, "dream");
   assert.equal(createAutoLifeMemory("How can I learn faster?"), null);
   assert.equal(createAutoLifeMemory("Tell me about yourself."), null);
+  assert.equal(createAutoLifeMemory("How old am I?"), null);
+  assert.equal(createAutoLifeMemory("What should I do tomorrow?"), null);
   assert.equal(createAutoLifeMemory("Summarize my spending this month in a table."), null);
   assert.equal(createAutoLifeMemory("Show me what I bought yesterday."), null);
+  assert.equal(createAutoLifeMemory("Did I buy banana today?"), null);
+});
+
+test("life chat recognizes concise identity, social confirmation, purchases, activity, and plans", () => {
+  assert.equal(createAutoLifeMemory("My name is Awa Ceesay.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I am called Awa.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I'm called Awa.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I’m 28 years old.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("Yes, that LinkedIn is really me.")?.category, "social");
+  assert.equal(createAutoLifeMemory("I bought banana D60 today.")?.category, "ledger");
+  assert.equal(createAutoLifeMemory("Bought banana $5 today.")?.category, "ledger");
+  assert.equal(createAutoLifeMemory("Bought banana 60 today.")?.category, "purchase");
+  assert.equal(createAutoLifeMemory("Did the laundry today.")?.category, "activity");
+
+  const plan = createAutoLifeMemory("I am going to visit my brother tomorrow.", {
+    now: new Date("2026-12-15T11:03:00.000Z"),
+    timeZone: "Africa/Banjul"
+  });
+  assert.equal(plan?.category, "plan");
+  assert.equal(plan?.occurredAt.toISOString(), "2026-12-16T00:00:00.000Z");
+  assert.equal(createAutoLifeMemory("I am done with electrical training.")?.category, "milestone");
 });
 
 test("life journal entries include health, hygiene, daily activity, purchase, and explicit event dates", () => {
@@ -39,6 +62,25 @@ test("life journal entries include health, hygiene, daily activity, purchase, an
     now: new Date("2026-12-15T02:00:00.000Z"),
     timeZone: "America/Los_Angeles"
   })?.occurredAt.toISOString(), "2026-12-13T00:00:00.000Z");
+});
+
+test("life chat recognizes nickname, birthday, family, and work identity statements", () => {
+  assert.equal(createAutoLifeMemory("They call me Awa.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("Call me Awa.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("My birthday is on March 15.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I have two children.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I work as an electrician.")?.category, "profile");
+  assert.equal(createAutoLifeMemory("I am from Serekunda.")?.category, "profile");
+});
+
+test("life chat dates next-week and next-month plans", () => {
+  const context = { now: new Date("2026-12-15T11:03:00.000Z"), timeZone: "Africa/Banjul" };
+  const nextWeek = createAutoLifeMemory("I am going to start a new job next week.", context);
+  assert.equal(nextWeek?.category, "plan");
+  assert.equal(nextWeek?.occurredAt.toISOString(), "2026-12-21T00:00:00.000Z");
+  const nextMonth = createAutoLifeMemory("I will travel to Dakar next month.", context);
+  assert.equal(nextMonth?.category, "plan");
+  assert.equal(nextMonth?.occurredAt.toISOString(), "2027-01-01T00:00:00.000Z");
 });
 
 test("life chat does not copy empty, oversized, or apparent credentials into long-term memories", () => {

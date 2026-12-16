@@ -77,7 +77,7 @@ export function parseExplicitLifeDate(text) {
 export function parseLifeDateFromContent(text, { now = new Date(), timeZone = "UTC" } = {}) {
   const explicitDate = parseExplicitLifeDate(text);
   if (explicitDate) return explicitDate;
-  if (!/\b(?:today|tonight|this morning|this afternoon|this evening|yesterday|(?:last|this|on)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/i.test(text)) {
+  if (!/\b(?:today|tonight|this morning|this afternoon|this evening|yesterday|tomorrow|day after tomorrow|next week|next month|(?:last|this|next|on)\s+(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b/i.test(text)) {
     return null;
   }
   return lifeMemoryDateRangeForQuery(text, now, timeZone)?.occurredStart ?? null;
@@ -89,6 +89,7 @@ export function lifeMemoryDateRangeForQuery(query, now = new Date(), timeZone = 
   const localToday = localDateParts(now, timeZone);
   const today = { year: localToday.year, month: localToday.month - 1, day: localToday.day };
   const tomorrow = addCalendarDays(today, 1);
+  const dayAfterTomorrow = addCalendarDays(today, 2);
   const explicitDate = explicitDateParts(query);
   if (explicitDate) {
     return dateRange(explicitDate, addCalendarDays(explicitDate, 1), timeZone);
@@ -104,6 +105,12 @@ export function lifeMemoryDateRangeForQuery(query, now = new Date(), timeZone = 
   if (/\b(?:today|tonight|this morning|this afternoon|this evening)\b/.test(text)) {
     return dateRange(today, tomorrow, timeZone);
   }
+  if (/\bday after tomorrow\b/.test(text)) {
+    return dateRange(dayAfterTomorrow, addCalendarDays(dayAfterTomorrow, 1), timeZone);
+  }
+  if (/\btomorrow\b/.test(text)) {
+    return dateRange(tomorrow, dayAfterTomorrow, timeZone);
+  }
   if (/\byesterday\b/.test(text)) {
     return dateRange(addCalendarDays(today, -1), today, timeZone);
   }
@@ -118,6 +125,20 @@ export function lifeMemoryDateRangeForQuery(query, now = new Date(), timeZone = 
   if (/\bthis week\b/.test(text)) {
     const mondayOffset = (new Date(Date.UTC(today.year, today.month, today.day)).getUTCDay() + 6) % 7;
     return dateRange(addCalendarDays(today, -mondayOffset), tomorrow, timeZone);
+  }
+  if (/\bnext week\b/.test(text)) {
+    const mondayOffset = (new Date(Date.UTC(today.year, today.month, today.day)).getUTCDay() + 6) % 7;
+    const nextMonday = addCalendarDays(today, 7 - mondayOffset);
+    return dateRange(nextMonday, addCalendarDays(nextMonday, 7), timeZone);
+  }
+  if (/\bnext month\b/.test(text)) {
+    const start = new Date(Date.UTC(today.year, today.month + 1, 1));
+    const end = new Date(Date.UTC(today.year, today.month + 2, 1));
+    return dateRange(
+      { year: start.getUTCFullYear(), month: start.getUTCMonth(), day: 1 },
+      { year: end.getUTCFullYear(), month: end.getUTCMonth(), day: 1 },
+      timeZone
+    );
   }
   if (/\blast month\b/.test(text)) {
     const start = new Date(Date.UTC(today.year, today.month - 1, 1));
@@ -151,6 +172,14 @@ export function lifeMemoryDateRangeForQuery(query, now = new Date(), timeZone = 
   }
   const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   const weekdayMatch = text.match(new RegExp(`\\b(last|this|on)?\\s*(${weekdays.join("|")})\\b`));
+  const nextWeekdayMatch = text.match(new RegExp(`\\bnext\\s+(${weekdays.join("|")})\\b`));
+  if (nextWeekdayMatch) {
+    const weekday = weekdays.indexOf(nextWeekdayMatch[1]);
+    const todayWeekday = new Date(Date.UTC(today.year, today.month, today.day)).getUTCDay();
+    const daysOffset = (weekday - todayWeekday + 7) % 7 || 7;
+    const target = addCalendarDays(today, daysOffset);
+    return dateRange(target, addCalendarDays(target, 1), timeZone);
+  }
   if (weekdayMatch) {
     const weekday = weekdays.indexOf(weekdayMatch[2]);
     const todayWeekday = new Date(Date.UTC(today.year, today.month, today.day)).getUTCDay();

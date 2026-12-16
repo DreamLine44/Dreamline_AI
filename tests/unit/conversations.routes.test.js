@@ -403,7 +403,7 @@ test("message generation stores both messages and only forwards approved AI opti
   });
 });
 
-test("personal life questions receive saved memories, while unrelated chats do not retrieve them", async () => {
+test("personal life questions receive saved memories in any chat, while unrelated questions do not retrieve them", async () => {
   const store = new FakeConversationStore();
   let received;
   let memoryReads = 0;
@@ -459,13 +459,14 @@ test("personal life questions receive saved memories, while unrelated chats do n
       userTimeZone: "Africa/Banjul"
     });
     assert.equal(ordinaryResponse.status, 200);
-    assert.equal(memoryReads, 1);
-    assert.doesNotMatch(received.messages.map(({ content }) => content).join("\n"), /Community learning dream/);
+    // Personal recall questions retrieve memories even outside My Life Guide.
+    assert.equal(memoryReads, 2);
+    assert.match(received.messages.map(({ content }) => content).join("\n"), /Community learning dream/);
 
     const unrelated = await (await post(baseUrl, {})).json();
     const unrelatedResponse = await post(`${baseUrl}/${unrelated.data.conversation.id}/messages`, { content: "Explain how a compiler works." });
     assert.equal(unrelatedResponse.status, 200);
-    assert.equal(memoryReads, 1);
+    assert.equal(memoryReads, 2);
   });
 });
 
@@ -522,6 +523,98 @@ test("monthly ledger questions receive dated transaction context and output-form
   });
 });
 
+test("identity questions surface profile and social memories even when ledger entries crowd the context", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  const timestamp = new Date();
+  const memories = [
+    { title: "My name is Awa Ceesay", content: "My name is Awa Ceesay.", category: "profile", occurredAt: null, createdAt: timestamp, updatedAt: timestamp },
+    { title: "I am 28 years old", content: "I am 28 years old.", category: "profile", occurredAt: null, createdAt: timestamp, updatedAt: timestamp },
+    { title: "Yes, that LinkedIn is really me", content: "Yes, that LinkedIn is really me.", category: "social", occurredAt: null, createdAt: timestamp, updatedAt: timestamp },
+    ...Array.from({ length: 20 }, (_, index) => ({
+      title: `I paid D${50 + index} for transport`,
+      content: `I paid D${50 + index} for transport.`,
+      category: "ledger",
+      occurredAt: null,
+      createdAt: timestamp,
+      updatedAt: timestamp
+    }))
+  ];
+  const lifeMemories = {
+    async listForContext() { return { memories, matchingPeriodCount: null }; }
+  };
+  const ai = {
+    async generate(input) {
+      received = input;
+      return { text: "Your name is Awa Ceesay." };
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "What is my name?",
+      userTimeZone: "Africa/Banjul"
+    });
+    assert.equal(response.status, 200);
+    const context = received.messages.find((message) => message.role === "system" && message.content.includes("Saved My Life memories"));
+    assert.ok(context);
+    assert.match(context.content, /My name is Awa Ceesay/);
+    assert.match(context.content, /I am 28 years old/);
+    assert.match(context.content, /LinkedIn is really me/);
+    assert.match(context.content, /answer directly from it/);
+  });
+});
+
+test("ordinary chats retrieve memories for personal recall questions but not unrelated questions", async () => {
+  const store = new FakeConversationStore();
+  let received;
+  let memoryReads = 0;
+  const timestamp = new Date();
+  const lifeMemories = {
+    async listForContext() {
+      memoryReads += 1;
+      return {
+        memories: [{
+          title: "My name is Awa Ceesay",
+          content: "My name is Awa Ceesay.",
+          category: "profile",
+          occurredAt: null,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        }],
+        matchingPeriodCount: null
+      };
+    }
+  };
+  const ai = {
+    async generate(input) {
+      received = input;
+      return { text: "Your name is Awa Ceesay." };
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const personal = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "What is my name?",
+      userTimeZone: "Africa/Banjul"
+    });
+    assert.equal(personal.status, 200);
+    assert.equal(memoryReads, 1);
+    const context = received.messages.find((message) => message.role === "system" && message.content.includes("Saved My Life memories"));
+    assert.ok(context);
+    assert.match(context.content, /My name is Awa Ceesay/);
+
+    const unrelated = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Explain how a compiler works.",
+      userTimeZone: "Africa/Banjul"
+    });
+    assert.equal(unrelated.status, 200);
+    assert.equal(memoryReads, 1);
+  });
+});
+
 test("invalid journal time zones are rejected before saving the chat turn", async () => {
   const store = new FakeConversationStore();
   await withServer({ store }, async ({ baseUrl }) => {
@@ -542,6 +635,8 @@ test("My Life chat automatically saves the user's message and uses the life-guid
   let received;
   const lifeMemories = {
     async create(memory) {
+      const existing = savedMemories.find((saved) => saved.sourceMessageId === memory.sourceMessageId);
+      if (existing) return existing;
       savedMemories.push(memory);
       return memory;
     },
@@ -576,11 +671,16 @@ test("My Life chat automatically saves the user's message and uses the life-guid
   });
 });
 
-test("My Life retries do not duplicate an automatically saved memory", async () => {
+test("My Life saves a social-profile confirmation before provider failure without duplicating on retry", async () => {
   const store = new FakeConversationStore();
   const savedMemories = [];
   const lifeMemories = {
-    async create(memory) { savedMemories.push(memory); return memory; },
+    async create(memory) {
+      const existing = savedMemories.find((saved) => saved.sourceMessageId === memory.sourceMessageId);
+      if (existing) return existing;
+      savedMemories.push(memory);
+      return memory;
+    },
     async listForContext() { return { memories: savedMemories, matchingPeriodCount: null }; }
   };
   let attempts = 0;
@@ -595,17 +695,49 @@ test("My Life retries do not duplicate an automatically saved memory", async () 
   await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
     const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
     const first = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
-      content: "My goal is to become a qualified electrician."
+      content: "Yes, that LinkedIn is really me."
     });
     assert.equal(first.status, 500);
+    assert.match((await first.json()).error.message, /Your note was saved to My Life/);
     const userMessage = store.messages.find((message) => message.role === "user");
     assert.ok(userMessage);
+    assert.equal(savedMemories.length, 1);
+    assert.equal(savedMemories[0].category, "social");
+    assert.equal(savedMemories[0].sourceMessageId, userMessage._id);
     const retry = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
-      content: "My goal is to become a qualified electrician.",
+      content: "Yes, that LinkedIn is really me.",
       retryMessageId: userMessage._id
     });
     assert.equal(retry.status, 200);
     assert.equal(savedMemories.length, 1);
+  });
+});
+
+test("My Life stream failures tell the user when their note was saved", async () => {
+  const store = new FakeConversationStore();
+  const savedMemories = [];
+  const lifeMemories = {
+    async create(memory) {
+      savedMemories.push(memory);
+      return memory;
+    },
+    async listForContext() { return { memories: savedMemories, matchingPeriodCount: null }; }
+  };
+  const ai = {
+    async *stream() {
+      throw new Error("temporary provider failure");
+    }
+  };
+
+  await withServer({ store, ai, lifeMemories }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
+      content: "My name is Awa Ceesay."
+    });
+    assert.equal(response.status, 500);
+    assert.match((await response.json()).error.message, /Your note was saved to My Life/);
+    assert.equal(savedMemories.length, 1);
+    assert.equal(savedMemories[0].category, "profile");
   });
 });
 

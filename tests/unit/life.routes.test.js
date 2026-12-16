@@ -167,10 +167,10 @@ test("life memory API rejects sensitive content on both create and update", asyn
   });
 });
 
-test("life memory API accepts health, hygiene, activity, and purchase journal categories", async () => {
+test("life memory API accepts social, health, hygiene, activity, and purchase journal categories", async () => {
   const store = new FakeLifeMemoryStore();
   await withServer(store, async (baseUrl) => {
-    for (const category of ["health", "hygiene", "activity", "purchase"]) {
+    for (const category of ["social", "health", "hygiene", "activity", "purchase"]) {
       const response = await request(baseUrl, "POST", {
         title: `A ${category} note`,
         content: "A private note from My Life Guide.",
