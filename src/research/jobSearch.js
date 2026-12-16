@@ -94,7 +94,19 @@ function startOfUtcDay(value) {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
+function sourceFreshness(publishedAt, now) {
+  const timestamp = Date.parse(publishedAt ?? "");
+  if (!Number.isFinite(timestamp) || timestamp > now) return "undated";
+  const ageDays = Math.floor((startOfUtcDay(now) - startOfUtcDay(timestamp)) / 86_400_000);
+  if (ageDays <= 30) return "recent";
+  return ageDays <= 180 ? "older" : "stale";
+}
+
 function compareOpportunities(a, b, now) {
+  const freshnessPriority = { recent: 0, undated: 1, older: 2, stale: 3 };
+  const freshnessDifference = freshnessPriority[a.source.freshness] - freshnessPriority[b.source.freshness];
+  if (freshnessDifference) return freshnessDifference;
+
   const priority = (item) => {
     if (item.recruitingStatus === "closed_claimed") return 3;
     if (item.deadlinePassed) return 2;
@@ -118,8 +130,9 @@ function compareOpportunities(a, b, now) {
   return a.searchRank - b.searchRank;
 }
 
-export function createJobSearchQuery(role, location) {
-  return `"${role}" jobs vacancies hiring "${location}" application deadline salary contact entry-level internship junior experienced senior`;
+export function createJobSearchQuery(role, location, now = Date.now()) {
+  const currentYear = new Date(now).getUTCFullYear();
+  return `"${role}" jobs vacancies hiring "${location}" ${currentYear} recent new current openings application deadline salary contact entry-level internship junior experienced senior`;
 }
 
 export function normalizeJobOpportunities(providerResults, { role, location, now = Date.now() }) {
@@ -156,6 +169,7 @@ export function normalizeJobOpportunities(providerResults, { role, location, now
           url,
           provider: result.provider,
           pageRead: source.pageRead === true,
+          freshness: sourceFreshness(source.publishedAt, now),
           ...(source.publishedAt ? { publishedAt: source.publishedAt } : {})
         },
         searchRank: result.rank * 10 + index

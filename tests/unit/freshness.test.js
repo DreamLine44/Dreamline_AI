@@ -38,9 +38,26 @@ test("web-search intent detects fresh or explicitly requested evidence without s
     "What is happening in The Gambia right now?",
     "Search the web for the latest phone prices.",
     "Research this topic and include sources.",
-    "Please provide links to current official guidance."
+    "Please provide links to current official guidance.",
+    "Which hospitals are in Banjul?",
+    "Are there new fuel stations in Kotu?",
+    "What companies are hiring in The Gambia?",
+    "List engineering jobs in Banjul.",
+    "¿Qué hospitales hay en Banjul?",
+    "¿Qué empresas están contratando en Banjul?"
   ]) {
     assert.equal(shouldUseWebSearch(prompt), true, prompt);
+  }
+
+  for (const prompt of [
+    "Which hospitals are in Banjul?",
+    "Are there new fuel stations in Kotu?",
+    "What companies are hiring in The Gambia?",
+    "List engineering jobs in Banjul.",
+    "¿Qué hospitales hay en Banjul?",
+    "¿Qué empresas están contratando en Banjul?"
+  ]) {
+    assert.equal(requiresFreshResearch(prompt), true, prompt);
   }
 
   for (const prompt of [
@@ -48,7 +65,9 @@ test("web-search intent detects fresh or explicitly requested evidence without s
     "Explain photosynthesis in simple terms.",
     "Help me write a thank-you note.",
     "How do elections work?",
-    "What is happening in the story I am writing?"
+    "What is happening in the story I am writing?",
+    "How do hospitals work?",
+    "Explain how fuel stations operate."
   ]) {
     assert.equal(shouldUseWebSearch(prompt), false, prompt);
   }

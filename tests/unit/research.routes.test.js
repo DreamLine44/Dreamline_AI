@@ -202,9 +202,63 @@ test("live place research queries all configured search providers and returns at
       ["exa", "searched"],
       ["duckduckgo", "failed"]
     ]);
+    assert.deepEqual(data.pageReads, { attempted: 0, succeeded: 0, provider: null });
     assert.equal(data.sources[0].provider, "exa");
     assert.match(data.sources[0].content, /near Kotu/);
     assert.ok(Number.isFinite(Date.parse(data.searchedAt)));
+  });
+});
+
+test("live place research reads search-result pages with the configured extraction provider", async () => {
+  const service = {
+    configured: true,
+    websiteExtractionProvider: { id: "firecrawl" },
+    websiteExtractionStatuses: [
+      { id: "firecrawl", name: "Firecrawl", configured: true },
+      { id: "jina", name: "Jina Reader", configured: true }
+    ],
+    async webSearchAll() {
+      return {
+        partial: false,
+        providers: [{ id: "exa", name: "Exa", status: "searched", resultCount: 2 }],
+        sources: [
+          {
+            title: "New clinic listing",
+            url: "https://example.com/new-clinic#locations",
+            provider: "exa",
+            content: "Search snippet."
+          },
+          {
+            title: "Another clinic listing",
+            url: "https://example.com/another-clinic",
+            provider: "exa",
+            content: "Fallback snippet."
+          }
+        ]
+      };
+    },
+    async extractWebsite(url, { signal, providerId }) {
+      assert.ok(signal instanceof AbortSignal);
+      assert.equal(providerId, "firecrawl");
+      if (url === "https://example.com/another-clinic") throw new Error("Extraction unavailable.");
+      assert.equal(url, "https://example.com/new-clinic");
+      return {
+        source: { title: "New clinic, officially listed" },
+        content: "Official source page with its current address and opening details."
+      };
+    }
+  };
+
+  await withServer({ service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/places`, { query: "new clinics near Kotu" });
+    assert.equal(response.status, 200);
+    const data = (await response.json()).data;
+    assert.deepEqual(data.pageReads, { attempted: 2, succeeded: 1, provider: "Firecrawl" });
+    assert.equal(data.sources[0].pageRead, true);
+    assert.equal(data.sources[0].title, "New clinic, officially listed");
+    assert.match(data.sources[0].content, /current address/);
+    assert.equal(data.sources[1].pageRead, undefined);
+    assert.equal(data.sources[1].content, "Fallback snippet.");
   });
 });
 
@@ -271,7 +325,11 @@ test("job search reads a bounded number of public pages for deeper contact and d
   const reads = [];
   const service = {
     providerStatuses: [{ id: "tavily", name: "Tavily Search", configured: true }],
-    websiteExtractionStatuses: [{ id: "jina", name: "Jina Reader", configured: true }],
+    websiteExtractionStatuses: [
+      { id: "firecrawl", name: "Firecrawl", configured: true },
+      { id: "jina", name: "Jina Reader", configured: true }
+    ],
+    websiteExtractionProvider: { id: "firecrawl" },
     async webSearch() {
       return {
         sources: Array.from({ length: 5 }, (_, index) => ({
@@ -284,7 +342,7 @@ test("job search reads a bounded number of public pages for deeper contact and d
     async extractWebsite(url, options) {
       reads.push({ url, options });
       return {
-        provider: "jina",
+        provider: "firecrawl",
         source: { url, title: "Operations assistant at Example Group" },
         content: "Employer: Example Group. Location: Europe. Applications open. Deadline: 30 July 2099. Contact hiring@example.com."
       };
@@ -296,9 +354,10 @@ test("job search reads a bounded number of public pages for deeper contact and d
     assert.equal(response.status, 200);
     const { data } = await response.json();
     assert.equal(reads.length, 3);
-    assert.equal(reads[0].options.providerId, "jina");
+    assert.equal(reads[0].options.providerId, "firecrawl");
     assert.equal(data.pageReads.attempted, 3);
     assert.equal(data.pageReads.succeeded, 3);
+    assert.equal(data.pageReads.provider, "Firecrawl");
     assert.equal(data.opportunities[0].source.pageRead, true);
     assert.equal(data.opportunities[0].deadline, "30 July 2099");
     assert.deepEqual(data.opportunities[0].contacts.emails, ["hiring@example.com"]);

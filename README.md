@@ -68,7 +68,8 @@ a conversational companion combined with an authorized tool-using assistant.
   not facts, and the assistant should support the user's agency rather than claim human or
   religious authority.
 - **Web research**: use **Research next message** for one-time consent, or enable the per-account
-  **Auto-search when useful** preference. Automatic mode searches for current facts or explicit
+  **Auto-search when useful** preference. Automatic mode searches for current facts—including
+  requests for businesses, facilities, employers, or job openings in a named area—or explicit
   requests for online evidence, but skips greetings and ordinary stable/general questions. It
   queries every configured Tavily and Exa provider plus keyless DuckDuckGo in parallel so results
   can be compared; failed providers are reported as partial coverage. A provider can be pinned with
@@ -101,10 +102,14 @@ a conversational companion combined with an authorized tool-using assistant.
   extractor. Extracted content is untrusted and is not automatically sent to the chat model.
 - **Live place and address research**: the Research page and authenticated
   `POST /api/v1/research/places` query all configured web-search providers in parallel for a named
-  place, business, landmark, or address. Results include attributed live snippets and each
-  provider's success/failure status; they are web evidence, not distance-verified map listings or
-  confirmed opening hours. Nearby distance and radius queries continue to use the map providers and
-  explicit current device location described below.
+  place, business, landmark, or address, then read up to three result pages with the preferred
+  configured website extractor. Each Nearby **Find places** search also runs this live search using
+  a named area (never raw device coordinates) to surface newer web mentions alongside the separate
+  map-provider results. Map listings require a fresh fix within ±100 m; a fix up to ±5 km can still
+  run area-only web research, clearly marked as imprecise and without mapped distances. Web findings
+  show their source/date and whether a page was read; they are not distance-verified map listings,
+  exact addresses, or confirmed opening hours. Place research is limited to 10 searches per account
+  per hour and may consume search or extraction provider quotas or credits.
 - **Deep Research**: authenticated tasks use Tavily Deep Research when configured and augment its
   input with bounded live snippets from every configured web-search provider. If Tavily Deep
   Research is unavailable or cannot start, the task returns a clearly labeled report of live search

@@ -117,10 +117,15 @@ _Implementation notes reconciled during the provider-wiring audit._
   resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
   search and returns a deterministic street-level mapped result only when the device reports
   accuracy within ±500 m and the map includes a road; otherwise it returns an explicitly approximate
-  area. On the Nearby page, users may separately opt in to search configured web sources if precise
-  lookup returns only an area; only the area label, not coordinates, is sent, and snippets are shown
-  as unverified context rather than street-address evidence. The reply includes coordinates, reported
-  accuracy, and a map link. The result is not independently verified against the physical building.
+  area. Each Nearby **Find places** action also starts a live web search for newer local leads using
+  only a reverse-geocoded named area, never raw coordinates. Up to three result pages are read with
+  the preferred configured website extractor. These dated, attributed web mentions remain separate
+  from mapped listings: they receive no inferred coordinates or distances and do not verify a street
+  address, opening status, or physical existence. The optional precise-address fallback research also
+  continues to use only an area label. The reply includes coordinates, reported accuracy, and a map
+  link. Nearby map listings require a fresh ±100 m fix; a fresh fix up to ±5 km can still
+  run area-only web research, explicitly without mapped distances. The result is not independently
+  verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
   provider. Generic “what places are nearby/around me?” requests and specific categories use Google
@@ -132,6 +137,12 @@ _Implementation notes reconciled during the provider-wiring audit._
   closer results. Missing keys are skipped, failed sources are disclosed, and empty results preserve
   the selected radius. Every nearby lookup makes a fresh request to each configured provider that is
   not quota-limited or in cooldown; unavailable sources are disclosed instead of replaced with samples.
+  Each explicit Nearby page search additionally queries all configured web-search providers and may
+  extract up to three source pages; this uses the separate 10-per-hour live-place-search limit and
+  may incur account-specific web-search or extraction costs. Job search also queries live providers,
+  includes the current year and recent-opening terms, and ranks recent-dated sources ahead of
+  undated and older sources; provider dates may not be the job-posting dates, so old or undated leads
+  remain marked for direct verification rather than being presented as confirmed current vacancies.
   Per-account hourly caps use the
   strictest configured waterfall provider and are enforced in MongoDB across app routes and Railway
   replicas (fixed UTC hour windows). A separate atomic MongoDB request budget is shared across

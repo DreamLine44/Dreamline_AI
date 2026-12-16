@@ -15,6 +15,8 @@ const WEATHER_QUESTION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiem
 const EXPLICIT_WEATHER_LOCATION = /\b(?:weather|rain(?:ing)?|temperature|conditions?|tiempo|clima|llueve|lloviendo|temperatura|condiciones)\b.{0,50}\b(?:in|for|en|para)\s+(?:(?:the|el|la)\s+)?(?!my\b|our\b|this\b|that\b|area\b|location\b|city\b|town\b|zona\b|ubicacion\b|aqui\b|here\b|near\b)[a-z][a-z'-]{2,}\b/i;
 const EXPLICIT_WEB_SEARCH_REQUEST = /\b(?:search\s+(?:(?:the\s+)?(?:web|internet|online)|for)|look\s+up(?:\s+online)?|check\s+online|find\s+(?:the\s+)?(?:latest|current|recent|sources?|citations?)|find\s+out\s+about|verify\s+(?:the\s+)?(?:latest|current|recent)|fact[- ]check|busca(?:r)?\s+(?:en\s+)?(?:la\s+)?(?:web|internet|online)|busca(?:r)?\s+(?:las?\s+)?(?:ultimas?|recientes?)|investiga(?:r)?|verifica(?:r)?)\b|\b(?:include|give|provide|show|cite|find)\b.{0,50}\b(?:sources?|citations?|references?|links?)\b|\b(?:research|investigate)\s+(?:this|the|a|an|about|into)\b/i;
 const LIVE_PLACE_INFORMATION_QUESTION = /\b(?:find|search(?:\s+for)?|look\s+up|check|verify|locate|research)\b.{0,100}\b(?:address|place|business|restaurant|shop|store|hotel|clinic|hospital|pharmacy|landmark|opening\s+hours?|phone\s+number|contact\s+details?)\b|\b(?:address|opening\s+hours?|phone\s+number|contact\s+details?)\b.{0,80}\b(?:for|of)\b|\b(?:is|are)\b.{0,80}\b(?:open\s+(?:now|today)|currently\s+open|located\s+at)\b/i;
+const LOCAL_DIRECTORY_QUERY = /\b(?:business(?:es)?|companies|company|employers?|fuel\s+stations?|gas\s+stations?|petrol\s+stations?|hospitals?|clinics?|buildings?|hotels?|pharmacies?|supermarkets?|groceries|schools?|universit(?:y|ies)|factories?|offices?|landmarks?|facilities|services?|empresas?|negocios?|gasolineras?|estaciones\s+de\s+servicio|hospitales?|clinicas?|edificios?|hoteles?|farmacias?|supermercados?|escuelas?|universidad(?:es)?|oficinas?|servicios?)\b.{0,80}\b(?:in|near|around|within|en|cerca\s+de|alrededor\s+de)\s+(?:(?:the|a|an|el|la|los|las)\s+)?[a-z]/i;
+const JOB_LISTING_QUERY = /\b(?:who\s+is\s+hiring|companies?\s+(?:are\s+)?hiring|(?:find|search\s+for|show|list|what|which|any)\b.{0,60}\b(?:jobs?|vacancies|openings|open\s+positions|employment\s+opportunities|empleos?|trabajos?|vacantes)|(?:jobs?|vacancies|openings|open\s+positions|empleos?|trabajos?|vacantes)\b.{0,60}\b(?:in|near|around|en|cerca\s+de)\s+[a-z])\b/i;
 
 function normalizeText(value) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -35,6 +37,8 @@ export function requiresFreshResearch(value) {
     FOLLOW_UP_RESULTS_QUESTION.test(text) ||
     LOCAL_ENVIRONMENT_QUESTION.test(text) ||
     LIVE_PLACE_INFORMATION_QUESTION.test(text) ||
+    LOCAL_DIRECTORY_QUERY.test(text) ||
+    JOB_LISTING_QUERY.test(text) ||
     requestedNearbyCategory(text) !== null
   ) return true;
   return CURRENT_AFFAIRS_QUESTION.test(text) &&

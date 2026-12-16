@@ -9,6 +9,70 @@ import { logger } from "../../core/utils/logger.js";
 import { createJobSearchQuery, normalizeJobOpportunities } from "../../research/jobSearch.js";
 import { normalizeConversationSources } from "../../conversations/sources.js";
 
+function selectedWebsiteExtractionProvider(service) {
+  const configuredProviders = service.websiteExtractionStatuses?.filter((provider) => provider.configured === true) ?? [];
+  return configuredProviders.find((provider) => provider.id === service.websiteExtractionProvider?.id)
+    ?? configuredProviders[0]
+    ?? null;
+}
+
+function canonicalResearchUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    url.hash = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+async function readPlaceResearchPages(service, sources, signal) {
+  const selectedProvider = selectedWebsiteExtractionProvider(service);
+  const pageReads = {
+    attempted: 0,
+    succeeded: 0,
+    provider: selectedProvider?.name ?? null
+  };
+  if (!selectedProvider || typeof service.extractWebsite !== "function") return { sources, pageReads };
+
+  const uniqueSources = [];
+  const seenUrls = new Set();
+  for (const source of sources) {
+    const url = canonicalResearchUrl(source.url);
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    uniqueSources.push({ ...source, url });
+    if (uniqueSources.length === 3) break;
+  }
+  pageReads.attempted = uniqueSources.length;
+  const extracted = await Promise.all(uniqueSources.map(async (source) => {
+    try {
+      const result = await service.extractWebsite(source.url, { signal, providerId: selectedProvider.id });
+      if (typeof result?.content !== "string" || !result.content.trim()) return null;
+      return {
+        ...source,
+        title: typeof result.source?.title === "string" && result.source.title.trim()
+          ? result.source.title.slice(0, 240)
+          : source.title,
+        content: result.content.slice(0, 4000),
+        pageRead: true
+      };
+    } catch (error) {
+      if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
+      const errorCode = /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "WEBSITE_EXTRACTION_FAILED";
+      logger.warn("place_research_page_read_failed", { providerId: selectedProvider.id, errorCode });
+      return null;
+    }
+  }));
+  const extractedByUrl = new Map(extracted.filter(Boolean).map((source) => [source.url, source]));
+  pageReads.succeeded = extractedByUrl.size;
+  return {
+    sources: sources.map((source) => extractedByUrl.get(canonicalResearchUrl(source.url)) ?? source),
+    pageReads
+  };
+}
+
 export function createResearchRouter({
   authenticate = requireAuth,
   resolveService = (req) => req.app.locals.internetIntelligence,
@@ -88,6 +152,8 @@ export function createResearchRouter({
     try {
       const result = await service.webSearchAll(query, { signal: scope.signal });
       if (scope.signal.aborted || res.destroyed) return;
+      const { sources, pageReads } = await readPlaceResearchPages(service, result.sources, scope.signal);
+      if (scope.signal.aborted || res.destroyed) return;
       res.status(200).json({
         success: true,
         data: {
@@ -95,7 +161,8 @@ export function createResearchRouter({
           searchedAt: new Date().toISOString(),
           partial: result.partial === true,
           providers: result.providers,
-          sources: result.sources
+          pageReads,
+          sources
         }
       });
     } finally {
@@ -183,38 +250,34 @@ export function createResearchRouter({
         });
       }
 
-      const jinaAvailable = service.websiteExtractionStatuses?.some(
-        (provider) => provider.id === "jina" && provider.configured === true
-      );
-      const pageReads = { attempted: 0, succeeded: 0, provider: jinaAvailable ? "Jina Reader" : null };
+      const selectedProvider = selectedWebsiteExtractionProvider(service);
+      const pageReads = { attempted: 0, succeeded: 0, provider: selectedProvider?.name ?? null };
       const extractedContent = new Map();
-      if (jinaAvailable && typeof service.extractWebsite === "function") {
+      if (selectedProvider && typeof service.extractWebsite === "function") {
         const uniqueSources = [];
         const seenUrls = new Set();
         for (const source of successful.flatMap(({ sources }) => sources)) {
           if (typeof source?.url !== "string") continue;
-          try {
-            const url = new URL(source.url);
-            url.hash = "";
-            if (url.protocol !== "https:" || url.username || url.password || seenUrls.has(url.href)) continue;
-            seenUrls.add(url.href);
-            uniqueSources.push({ ...source, url: url.href });
-            if (uniqueSources.length === 3) break;
-          } catch {
-            continue;
-          }
+          const url = canonicalResearchUrl(source.url);
+          if (!url || seenUrls.has(url)) continue;
+          seenUrls.add(url);
+          uniqueSources.push({ ...source, url });
+          if (uniqueSources.length === 3) break;
         }
         pageReads.attempted = uniqueSources.length;
         let reads;
         try {
           reads = await Promise.all(uniqueSources.map(async (source) => {
             try {
-              const result = await service.extractWebsite(source.url, { signal: scope.signal, providerId: "jina" });
+              const result = await service.extractWebsite(source.url, {
+                signal: scope.signal,
+                providerId: selectedProvider.id
+              });
               return { url: source.url, content: result.content, title: result.source?.title };
             } catch (error) {
               if (scope.signal.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
               const errorCode = /^[A-Z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "WEBSITE_EXTRACTION_FAILED";
-              logger.warn("job_search_page_read_failed", { providerId: "jina", errorCode });
+              logger.warn("job_search_page_read_failed", { providerId: selectedProvider.id, errorCode });
               return null;
             }
           }));
