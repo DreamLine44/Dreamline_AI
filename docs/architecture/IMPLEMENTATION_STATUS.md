@@ -177,19 +177,19 @@ _Implementation notes reconciled during the provider-wiring audit._
   billable provider calls. Configured production nearby requests use provider HTTP APIs directly.
   Provider quotas, key permissions, data coverage, and billing controls are not verified against the
   user's accounts.
-- **Browser and live voice**: browser speech recognition supports English/Spanish dictation,
+- **Browser and voice**: browser speech recognition supports English/Spanish dictation,
   transcript review, and explicitly opted-in auto-send through the authenticated conversation
-  pipeline. On-device recognition is gated on browser `processLocally` and an installed language
-  pack; local mode has no remote fallback. Optional GPT-Live voice chat uses a server-authenticated
-  WebSocket relay and 24 kHz PCM16 AudioWorklet capture. The backend keeps the OpenAI Live key
-  server-side and issues one-use, short-lived tickets. GPT-Live delegates substantive turns through
-  the current DreamLine chat stream, preserving conversation history, memory, and saved messages.
-  Configure `OPENAI_LIVE_API_KEY`; OpenAI Live and model usage may be billed. This feature has not
-  been verified against a configured Live account or on a physical mobile device. Browser
-  Speech Synthesis remains optional for ordinary chat replies. Optional barge-in for synthesized
-  replies uses local Web Audio volume monitoring; it is best-effort, not a trained VAD model.
-  Wake words, Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines, and
-  background voice execution remain unimplemented or unverified.
+  pipeline. The chat voice-conversation button uses turn-based browser/device recognition, the
+  authenticated conversation pipeline, and browser/device Speech Synthesis; it does not require
+  `OPENAI_LIVE_API_KEY` and is not full-duplex streaming. On-device recognition is gated on browser
+  `processLocally` and an installed language pack; local mode has no remote fallback. Browser
+  recognition may otherwise process audio remotely. Assistant answers still use the
+  server-selected model, so availability, quotas, and possible costs depend on server configuration.
+  Optional GPT-Live WebSocket relay endpoints remain in the backend but are not used by the composer.
+  Voice has not been verified on a physical mobile device. Optional barge-in for synthesized replies
+  uses local Web Audio volume monitoring; it is best-effort, not a trained VAD model. Wake words,
+  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines, and background voice
+  execution remain unimplemented or unverified.
 - **Browser chat MVP**: same-origin sign-up/sign-in, authenticated chat shell, recent conversation
   list, new conversation on first message, and incremental SSE rendering.
 

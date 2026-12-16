@@ -57,7 +57,7 @@ test("conversation sources reject non-HTTPS URLs and malformed inputs", () => {
   }]), { code: "INVALID_RESEARCH_SOURCES" });
 });
 
-test("conversation messages remain backward-compatible when old records have no sources", () => {
+test("conversation messages remain backward-compatible when old records have no sources", async () => {
   const message = new ConversationMessage({
     userId: new mongoose.Types.ObjectId(),
     conversationId: new mongoose.Types.ObjectId(),
@@ -67,10 +67,10 @@ test("conversation messages remain backward-compatible when old records have no 
   });
 
   assert.deepEqual(message.sources, []);
-  assert.equal(message.validateSync(), undefined);
+  await message.validate();
 });
 
-test("conversation message schema preserves valid source provenance", () => {
+test("conversation message schema preserves valid source provenance", async () => {
   const message = new ConversationMessage({
     userId: new mongoose.Types.ObjectId(),
     conversationId: new mongoose.Types.ObjectId(),
@@ -86,12 +86,12 @@ test("conversation message schema preserves valid source provenance", () => {
     }]
   });
 
-  assert.equal(message.validateSync(), undefined);
+  await message.validate();
   assert.equal(message.sources[0].provider, "exa");
   assert.equal(message.sources[0].retrievedAt, "2026-01-03T00:00:00.000Z");
 });
 
-test("conversation message schema rejects more than ten or unsafe persisted sources", () => {
+test("conversation message schema rejects more than ten or unsafe persisted sources", async () => {
   const overLimit = new ConversationMessage({
     userId: new mongoose.Types.ObjectId(),
     conversationId: new mongoose.Types.ObjectId(),
@@ -115,6 +115,12 @@ test("conversation message schema rejects more than ten or unsafe persisted sour
     ]
   });
 
-  assert.ok(overLimit.validateSync()?.errors.sources);
-  assert.ok(message.validateSync()?.errors["sources.0.url"]);
+  await assert.rejects(() => overLimit.validate(), (error) => {
+    assert.ok(error.errors.sources);
+    return true;
+  });
+  await assert.rejects(() => message.validate(), (error) => {
+    assert.ok(error.errors["sources.0.url"]);
+    return true;
+  });
 });

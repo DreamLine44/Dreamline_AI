@@ -500,27 +500,20 @@ English or Spanish language pack and select on-device recognition. Local mode fa
 not fall back to remote recognition. Dictation is reviewed by default; automatic sending is an
 explicit preference.
 
-Real-time voice chat is a separate, explicitly started full-duplex WebSocket session. Configure
-`OPENAI_LIVE_API_KEY` on the backend; without it the chat button stays unavailable, while regular
-speech dictation continues to work. The browser captures mono PCM16 audio at 24 kHz with an
-AudioWorklet, and the backend relays it to OpenAI without exposing the provider key or the user's
-long-lived access token to the WebSocket. A short-lived, single-use ticket authenticates the
-connection. Only one live voice session per account is allowed, and sessions end after 30 minutes.
+The chat voice-conversation button uses turn-based browser/device speech recognition, the normal
+authenticated DreamLine conversation pipeline, and browser/device speech synthesis. It does not
+require `OPENAI_LIVE_API_KEY` and is not full-duplex streaming. Browser speech recognition may send
+audio to the browser provider; on-device recognition is available only in supported browsers with an
+installed language pack. Assistant responses still use the server-selected AI provider/model, so
+availability, quotas, and possible costs depend on server configuration. Speech synthesis uses
+available browser/operating-system voices. Users explicitly start and end each voice session.
 
-GPT-Live handles live audio and transcripts; each substantive user turn is delegated into the
-existing authenticated DreamLine chat stream. This preserves the active conversation's memory,
-research, location, and life-mode behavior, and saves the recognized user message and assistant
-reply in that conversation. Spoken replies are streamed back as audio; they do not depend on browser
-speech synthesis or the dictation preferences. Microphone audio and transcripts are sent to OpenAI
-for this feature, and OpenAI Live/model usage may be billed separately. Users must start and end the
-session explicitly. Browser `SpeechSynthesis` remains available for optional playback of ordinary
-text-chat replies. Optional barge-in for ordinary synthesized replies uses a local Web Audio volume
-threshold monitor; it is best-effort, not a trained VAD model.
-
-“Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, and native iOS/Android
-speech frameworks are not implemented or device-tested. Do not treat this web app as a background
-or always-listening assistant. Live audio has not been verified against a configured OpenAI Live
-account or on a physical mobile device.
+The backend also retains optional GPT-Live WebSocket relay endpoints, but the chat composer does not
+use them. “Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, and native
+iOS/Android speech frameworks are not implemented or device-tested. Do not treat this web app as a
+background or always-listening assistant. Voice behavior has not been verified on a physical mobile
+device. Optional barge-in for synthesized replies uses a local Web Audio volume threshold monitor;
+it is best-effort, not a trained VAD model.
 Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
 the persistent “Always share location” option is off. Asking “Where am I?” triggers a reverse-
 geocoder lookup; “what places are around me?” and requests for nearby categories use the configured
