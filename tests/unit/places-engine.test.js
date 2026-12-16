@@ -58,6 +58,9 @@ test("Geoapify nearby requests use provider lon,lat order and normalize/sort val
   assert.equal(result.results[0].name, "Test Fuel");
   assert.equal(result.results[0].category, "Fuel station");
   assert.ok(result.results[0].distanceMeters > 0);
+  const directions = new URL(result.results[0].directionsUrl);
+  assert.equal(directions.pathname, "/maps/dir/");
+  assert.equal(directions.searchParams.get("destination"), "13.4501,-16.579");
 });
 
 test("nearby results use TomTom only for the farther group and identify each source", async () => {

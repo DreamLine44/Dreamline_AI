@@ -1,0 +1,14 @@
+import { env } from './src/config/env.js';
+console.log('ENV VALIDATION PASSED');
+console.log('TAVILY_API_KEY configured:', Boolean(env.tavilyApiKey));
+console.log('EXA_API_KEY configured:', Boolean(env.exaApiKey));
+console.log('FIRECRAWL_API_KEY configured:', Boolean(env.firecrawlApiKey));
+console.log('JINA_API_KEY configured:', Boolean(env.jinaApiKey));
+console.log('GEOAPIFY_API_KEY configured:', Boolean(env.geoapifyApiKey));
+console.log('LOCATIONIQ_API_KEY configured:', Boolean(env.locationIqApiKey));
+console.log('OPENWEATHER_ENABLED:', env.isProduction ? 'N/A' : env.openWeatherEnabled);
+console.log('OPENWEATHER_API_KEY configured:', Boolean(env.openWeatherApiKey));
+console.log('GOOGLE_PLACES_ENABLED:', env.googlePlacesEnabled);
+console.log('GOOGLE_PLACES_API_KEY configured:', Boolean(env.googlePlacesApiKey));
+console.log('LOCATIONIQ_NEARBY_ENABLED:', env.locationIqNearbyEnabled);
+console.log('TOMTOM_API_KEY configured:', Boolean(env.tomtomApiKey));

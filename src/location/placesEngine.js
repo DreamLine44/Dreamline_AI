@@ -124,6 +124,13 @@ function mapsUrl(latitude, longitude) {
   return url.href;
 }
 
+function directionsUrl(latitude, longitude) {
+  const url = new URL("https://www.google.com/maps/dir/");
+  url.searchParams.set("api", "1");
+  url.searchParams.set("destination", `${latitude},${longitude}`);
+  return url.href;
+}
+
 function duplicatePlaceKey(name, latitude, longitude) {
   return `${name.toLowerCase()}|${latitude.toFixed(5)}|${longitude.toFixed(5)}`;
 }
@@ -196,7 +203,7 @@ function normalizeGeoapifyPlaces(payload, category, origin, radiusMeters) {
       distanceMeters: distance,
       coordinates: { latitude, longitude },
       googleMapsUri: mapsUrl(latitude, longitude),
-      directionsUrl: mapsUrl(latitude, longitude),
+      directionsUrl: directionsUrl(latitude, longitude),
       ...(cleanText(properties.formatted, 240) ? { address: cleanText(properties.formatted, 240) } : {}),
       ...(cleanText(properties.datasource?.raw?.website ?? properties.website, 500)?.startsWith("https://")
         ? { website: cleanText(properties.datasource?.raw?.website ?? properties.website, 500) }
@@ -225,7 +232,7 @@ function normalizeTomTomPlaces(payload, category, origin, radiusMeters) {
       distanceMeters: distance,
       coordinates: { latitude, longitude },
       googleMapsUri: mapsUrl(latitude, longitude),
-      directionsUrl: mapsUrl(latitude, longitude),
+      directionsUrl: directionsUrl(latitude, longitude),
       ...(address ? { address } : {})
     }];
   }).sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, MAX_PROVIDER_RESULTS);
@@ -251,7 +258,7 @@ function normalizeLocationIqPlaces(payload, category, origin, radiusMeters) {
       distanceMeters: distance,
       coordinates: { latitude, longitude },
       googleMapsUri: mapsUrl(latitude, longitude),
-      directionsUrl: mapsUrl(latitude, longitude),
+      directionsUrl: directionsUrl(latitude, longitude),
       ...(address ? { address } : {})
     }];
   }).sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, MAX_PROVIDER_RESULTS);
