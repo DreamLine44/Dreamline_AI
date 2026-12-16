@@ -314,8 +314,80 @@ function locationSpecificity(result) {
     + Number(Boolean(result.country));
 }
 
-function withProviderMatches(result, locationResults) {
-  if (locationResults.length < 2) return result;
+function normalizedLocationPart(value) {
+  return typeof value === "string"
+    ? value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "")
+    : "";
+}
+
+function comparableLocationPart(result, key) {
+  const value = normalizedLocationPart(result[key]);
+  const houseNumber = normalizedLocationPart(result.houseNumber);
+  return key === "street" && houseNumber && value.startsWith(houseNumber)
+    ? value.slice(houseNumber.length)
+    : value;
+}
+
+function locationsCompatible(first, second) {
+  if (first === second) return true;
+  let sharedParts = 0;
+  for (const key of [
+    "locality",
+    "neighbourhood",
+    "administrativeArea",
+    "street",
+    "houseNumber",
+    "region",
+    "countryCode",
+    "country"
+  ]) {
+    const firstPart = comparableLocationPart(first, key);
+    const secondPart = comparableLocationPart(second, key);
+    if (!firstPart || !secondPart) continue;
+    sharedParts++;
+    if (firstPart !== secondPart) return false;
+  }
+  return sharedParts > 0;
+}
+
+function selectConsensusLocation(locationResults) {
+  const trustedResults = locationResults.filter((result) => result.provider !== "tomtom");
+  if (!trustedResults.length) {
+    return {
+      result: locationResults.reduce((best, result) =>
+        locationSpecificity(result) > locationSpecificity(best) ? result : best
+      ),
+      matches: locationResults,
+      ignoredProviders: []
+    };
+  }
+
+  const ranked = trustedResults.map((candidate, index) => ({
+    candidate,
+    index,
+    agreements: trustedResults.filter((other) => locationsCompatible(candidate, other)).length
+  })).sort((first, second) =>
+    second.agreements - first.agreements
+    || locationSpecificity(second.candidate) - locationSpecificity(first.candidate)
+    || first.index - second.index
+  );
+  const selected = ranked[0].candidate;
+  const matches = trustedResults.filter((result) => locationsCompatible(selected, result));
+  const tomtom = locationResults.filter((result) => result.provider === "tomtom");
+  const compatibleTomTom = tomtom.filter((result) => matches.every((match) => locationsCompatible(match, result)));
+  const compatibleResults = [...matches, ...compatibleTomTom];
+  const ignoredProviders = locationResults
+    .filter((result) => !compatibleResults.includes(result))
+    .map(({ provider }) => provider);
+  return {
+    result: selected,
+    matches: compatibleResults,
+    ignoredProviders
+  };
+}
+
+function withProviderMatches(result, locationResults, ignoredProviders = []) {
+  if (locationResults.length < 2 && !ignoredProviders.length) return result;
   return {
     ...result,
     providerMatches: locationResults.map(({ provider, label, attribution, attributionUrl }) => ({
@@ -323,7 +395,8 @@ function withProviderMatches(result, locationResults) {
       label,
       attribution,
       attributionUrl
-    }))
+    })),
+    ...(ignoredProviders.length ? { ignoredProviders: [...new Set(ignoredProviders)] } : {})
   };
 }
 
@@ -865,10 +938,12 @@ export class PlacesEngine {
       }
     }
     if (locationResults.length) {
-      const bestResult = locationResults.reduce((best, result) =>
-        locationSpecificity(result) > locationSpecificity(best) ? result : best
+      const consensus = selectConsensusLocation(locationResults);
+      const result = withProviderMatches(
+        consensus.result,
+        consensus.matches,
+        consensus.ignoredProviders
       );
-      const result = withProviderMatches(bestResult, locationResults);
       this.#cacheSet(cacheKey, result);
       return result;
     }

@@ -579,6 +579,45 @@ test("precise reverse geocoding falls back to Geoapify and checks configured Tom
   assert.match(result.label, /12 Market Road/);
 });
 
+test("precise reverse geocoding keeps TomTom when it agrees with Geoapify", async () => {
+  const engine = new PlacesEngine({
+    config: config({ tomtomApiKey: "tomtom-test-key" }),
+    fetchImpl: async (url) => {
+      if (new URL(url).hostname === "api.geoapify.com") {
+        return Response.json({
+          results: [{
+            city: "Busumbala",
+            county: "Kombo North",
+            state: "West Coast",
+            country: "The Gambia",
+            country_code: "gm"
+          }]
+        });
+      }
+      return Response.json({
+        addresses: [{
+          address: {
+            municipality: "Busumbala",
+            countrySecondarySubdivision: "Kombo North",
+            countrySubdivisionName: "West Coast",
+            country: "The Gambia",
+            countryCode: "GM"
+          }
+        }]
+      });
+    }
+  });
+
+  const result = await engine.reverseGeocode({
+    latitude: 13.45,
+    longitude: -16.58,
+    precise: true
+  });
+
+  assert.deepEqual(result.providerMatches.map(({ provider }) => provider), ["geoapify", "tomtom"]);
+  assert.equal(result.ignoredProviders, undefined);
+});
+
 test("precise reverse geocoding compares street-level results from each configured geocoder", async () => {
   const calls = [];
   const engine = new PlacesEngine({
@@ -655,7 +694,7 @@ test("TomTom provides device reverse geocoding when it is the configured provide
   assert.equal(requests, 1);
 });
 
-test("precise reverse geocoding selects the most specific area and preserves provider findings", async () => {
+test("precise reverse geocoding follows agreement and excludes a conflicting TomTom area", async () => {
   let calls = 0;
   const engine = new PlacesEngine({
     config: config({
@@ -675,13 +714,26 @@ test("precise reverse geocoding selects the most specific area and preserves pro
           }
         });
       }
+      if (new URL(url).hostname === "api.geoapify.com") {
+        return Response.json({
+          results: [{
+            city: "Busumbala",
+            county: "Kombo North",
+            state: "West Coast",
+            country: "The Gambia",
+            country_code: "gm"
+          }]
+        });
+      }
       return Response.json({
-        results: [{
-          city: "Yundum",
-          county: "Kombo South",
-          state: "West Coast",
-          country: "The Gambia",
-          country_code: "gm"
+        addresses: [{
+          address: {
+            municipality: "Yundum",
+            countrySecondarySubdivision: "Kombo South",
+            countrySubdivisionName: "West Coast",
+            country: "The Gambia",
+            countryCode: "GM"
+          }
         }]
       });
     }
@@ -696,14 +748,15 @@ test("precise reverse geocoding selects the most specific area and preserves pro
   assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
   assert.deepEqual(result.providerMatches.map(({ provider, label }) => ({ provider, label })), [
     { provider: "locationiq", label: "Busumbala, Kombo North, West Coast, The Gambia" },
-    { provider: "geoapify", label: "Yundum, Kombo South, West Coast, The Gambia" }
+    { provider: "geoapify", label: "Busumbala, Kombo North, West Coast, The Gambia" }
   ]);
+  assert.deepEqual(result.ignoredProviders, ["tomtom"]);
   await engine.reverseGeocode({
     latitude: 13.334268,
     longitude: -16.671602,
     precise: true
   });
-  assert.equal(calls, 3, "the preferred area result should be cached after all configured providers are tried");
+  assert.equal(calls, 3, "the consensus result should be cached after all configured providers are tried");
 });
 
 test("reverse-geocode cache does not merge nearby precise fixes", async () => {

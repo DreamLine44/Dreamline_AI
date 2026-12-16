@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { createRateLimiter } from "../core/middleware/rateLimit.js";
-import { login, me, register } from "./auth.controller.js";
+import { login, me, register, removeAccount, updatePassword } from "./auth.controller.js";
 import { requireAuth } from "./auth.middleware.js";
 
 const router = Router();
@@ -35,5 +35,7 @@ const registerLimiter = createRateLimiter({
 router.post("/register", registerLimiter, register);
 router.post("/login", loginIpLimiter, loginAccountLimiter, login);
 router.get("/me", requireAuth, me);
+router.post("/password", requireAuth, updatePassword);
+router.delete("/account", requireAuth, removeAccount);
 
 export default router;

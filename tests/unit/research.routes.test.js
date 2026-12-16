@@ -250,7 +250,7 @@ test("live place research reads search-result pages with the configured extracti
   };
 
   await withServer({ service }, async ({ baseUrl }) => {
-    const response = await post(`${baseUrl}/places`, { query: "new clinics near Kotu" });
+    const response = await post(`${baseUrl}/places`, { query: "new clinics near Kotu", readPages: true });
     assert.equal(response.status, 200);
     const data = (await response.json()).data;
     assert.deepEqual(data.pageReads, { attempted: 2, succeeded: 1, provider: "Firecrawl" });
@@ -267,7 +267,12 @@ test("live place research validates search requests and rejects unknown fields",
     store: new FakeResearchTaskStore(),
     service: { configured: true, async webSearchAll() { assert.fail("Invalid requests must not search."); } }
   }, async ({ baseUrl }) => {
-    for (const body of [{ query: "" }, { query: "a".repeat(501) }, { query: "Banjul", latitude: 13.45 }]) {
+    for (const body of [
+      { query: "" },
+      { query: "a".repeat(501) },
+      { query: "Banjul", latitude: 13.45 },
+      { query: "Banjul", readPages: "yes" }
+    ]) {
       const response = await post(`${baseUrl}/places`, body);
       assert.equal(response.status, 400);
       assert.equal((await response.json()).error.code, "INVALID_PLACE_RESEARCH_INPUT");

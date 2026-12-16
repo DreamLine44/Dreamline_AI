@@ -37,3 +37,26 @@ export function validateLogin(body = {}) {
   }
   return { email, password };
 }
+
+export function validatePasswordChange(body = {}) {
+  const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+  const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+  if (!currentPassword || passwordBytes(currentPassword) > PASSWORD_MAX_BYTES) {
+    throw new AppError("Enter your current password.", 400, "INVALID_CURRENT_PASSWORD");
+  }
+  if (newPassword.length < 10) {
+    throw new AppError("New password must be at least 10 characters.", 400, "WEAK_NEW_PASSWORD");
+  }
+  if (passwordBytes(newPassword) > PASSWORD_MAX_BYTES) {
+    throw new AppError("New password must be at most 72 bytes.", 400, "WEAK_NEW_PASSWORD");
+  }
+  return { currentPassword, newPassword };
+}
+
+export function validatePasswordConfirmation(body = {}) {
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!password || passwordBytes(password) > PASSWORD_MAX_BYTES) {
+    throw new AppError("Enter your password (up to 72 bytes).", 400, "PASSWORD_REQUIRED");
+  }
+  return password;
+}

@@ -126,6 +126,31 @@ test("conversation endpoints require authentication", async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({})
     });
+
+    test("password changes and account deletion require authentication", async () => {
+      const app = createApp();
+      const server = app.listen(0);
+
+      try {
+        const base = `http://127.0.0.1:${server.address().port}/api/v1/auth`;
+        const passwordResponse = await fetch(`${base}/password`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ currentPassword: "old-password", newPassword: "new-password" })
+        });
+        const deleteResponse = await fetch(`${base}/account`, {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ password: "old-password" })
+        });
+        assert.equal(passwordResponse.status, 401);
+        assert.equal((await passwordResponse.json()).error.code, "AUTH_REQUIRED");
+        assert.equal(deleteResponse.status, 401);
+        assert.equal((await deleteResponse.json()).error.code, "AUTH_REQUIRED");
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
     const body = await response.json();
 
     assert.equal(response.status, 401);
@@ -219,6 +244,8 @@ test("404 message does not echo the query string; responses carry a request id a
     assert.ok(response.headers.get("x-request-id"));
     assert.equal(response.headers.get("x-powered-by"), null);
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.match(response.headers.get("permissions-policy"), /microphone=\(self\)/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

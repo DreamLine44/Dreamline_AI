@@ -15,7 +15,7 @@ function requireSecret(config) {
 
 export function signAccessToken(user, config = env) {
   return jwt.sign(
-    { sub: String(user.id), role: user.role },
+    { sub: String(user.id), role: user.role, tv: user.tokenVersion ?? 0 },
     requireSecret(config),
     { algorithm: ALGORITHM, expiresIn: config.jwtAccessExpiresIn, issuer: ISSUER, audience: AUDIENCE }
   );

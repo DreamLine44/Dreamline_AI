@@ -135,13 +135,16 @@ export function createResearchRouter({
   router.post("/places", placeResearchLimit, asyncHandler(async (req, res) => {
     const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
     for (const key of Object.keys(body)) {
-      if (key !== "query") {
+      if (!["query", "readPages"].includes(key)) {
         throw new AppError(`Unknown place research field: ${key}.`, 400, "INVALID_PLACE_RESEARCH_INPUT");
       }
     }
     const query = typeof body.query === "string" ? body.query.trim() : "";
     if (!query || query.length > 500) {
       throw new AppError("Provide a place, business, landmark, or address to research (up to 500 characters).", 400, "INVALID_PLACE_RESEARCH_INPUT");
+    }
+    if (body.readPages !== undefined && typeof body.readPages !== "boolean") {
+      throw new AppError("The readPages field must be a boolean.", 400, "INVALID_PLACE_RESEARCH_INPUT");
     }
 
     const service = resolveService(req);
@@ -152,7 +155,12 @@ export function createResearchRouter({
     try {
       const result = await service.webSearchAll(query, { signal: scope.signal });
       if (scope.signal.aborted || res.destroyed) return;
-      const { sources, pageReads } = await readPlaceResearchPages(service, result.sources, scope.signal);
+      const { sources, pageReads } = body.readPages === true
+        ? await readPlaceResearchPages(service, result.sources, scope.signal)
+        : {
+            sources: result.sources,
+            pageReads: { attempted: 0, succeeded: 0, provider: null }
+          };
       if (scope.signal.aborted || res.destroyed) return;
       res.status(200).json({
         success: true,

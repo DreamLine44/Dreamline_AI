@@ -1,7 +1,11 @@
 import "../helpers/setupEnv.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateLogin, validateRegistration } from "../../src/auth/auth.validation.js";
+import {
+  validateLogin,
+  validatePasswordConfirmation,
+  validateRegistration
+} from "../../src/auth/auth.validation.js";
 
 test("registration normalizes email and trims display name", () => {
   const result = validateRegistration({
@@ -41,6 +45,18 @@ test("login treats an over-long password as invalid credentials", () => {
   assert.throws(
     () => validateLogin({ email: "alex@example.com", password: "a".repeat(73) }),
     { code: "INVALID_CREDENTIALS" }
+  );
+});
+
+test("account deletion password confirmation is bounded by bcrypt's byte limit", () => {
+  assert.equal(validatePasswordConfirmation({ password: "a".repeat(72) }), "a".repeat(72));
+  assert.throws(
+    () => validatePasswordConfirmation({ password: "é".repeat(37) }),
+    { code: "PASSWORD_REQUIRED" }
+  );
+  assert.throws(
+    () => validatePasswordConfirmation({ password: { $ne: "" } }),
+    { code: "PASSWORD_REQUIRED" }
   );
 });
 

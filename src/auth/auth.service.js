@@ -3,6 +3,12 @@ import { env } from "../config/env.js";
 import { AppError } from "../core/errors/AppError.js";
 import { signAccessToken } from "./auth.tokens.js";
 import { mongoUserStore } from "./user.store.js";
+import { Conversation } from "../database/models/Conversation.js";
+import { ConversationMessage } from "../database/models/ConversationMessage.js";
+import { Activity } from "../database/models/Activity.js";
+import { LifeMemory } from "../database/models/LifeMemory.js";
+import { ResearchTask } from "../database/models/ResearchTask.js";
+import { AIUsage } from "../database/models/AIUsage.js";
 
 export function publicUser(user) {
   return {
@@ -54,3 +60,40 @@ export function createAuthService({ store, config = env, hasher = bcrypt }) {
 
 export const authService = createAuthService({ store: mongoUserStore });
 export const { registerUser, loginUser } = authService;
+
+export async function changePassword({ userId, currentPassword, newPassword }) {
+  const user = await mongoUserStore.findByIdWithPassword(userId);
+  if (!user || user.status !== "active") {
+    throw new AppError("This account is not available.", 401, "ACCOUNT_UNAVAILABLE");
+  }
+  if (!await bcrypt.compare(currentPassword, user.passwordHash)) {
+    throw new AppError("The current password is incorrect.", 401, "INVALID_CURRENT_PASSWORD");
+  }
+  if (currentPassword === newPassword) {
+    throw new AppError("Choose a password different from the current password.", 400, "PASSWORD_UNCHANGED");
+  }
+  const passwordHash = await bcrypt.hash(newPassword, env.bcryptRounds);
+  const updated = await mongoUserStore.updatePassword(userId, passwordHash);
+  if (!updated) throw new AppError("This account is no longer available.", 404, "ACCOUNT_NOT_FOUND");
+  return { revokedSessions: true };
+}
+
+export async function deleteAccount({ userId }) {
+  if (!await mongoUserStore.findById(userId)) {
+    throw new AppError("This account is not available.", 404, "ACCOUNT_NOT_FOUND");
+  }
+  for (const model of [
+    ConversationMessage,
+    Conversation,
+    Activity,
+    LifeMemory,
+    ResearchTask,
+    AIUsage
+  ]) {
+    await model.deleteMany({ userId });
+  }
+  if (!await mongoUserStore.deleteById(userId)) {
+    throw new AppError("The account could not be deleted.", 500, "ACCOUNT_DELETE_FAILED");
+  }
+  return { deleted: true };
+}

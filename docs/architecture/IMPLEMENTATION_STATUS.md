@@ -86,7 +86,9 @@ _Implementation notes reconciled during the provider-wiring audit._
   explicitly distinguishes this from a synthesized deep report. Search and deep-provider failures
   are surfaced in task status and report text. Authenticated `POST /api/v1/research/places` provides
   live named-place, business, landmark, and address search across all configured web providers;
-  results are snippets, not distance-verified map listings or verified opening hours. Both features
+  results are snippets by default, not distance-verified map listings or verified opening hours.
+  The places API can explicitly opt into extracting up to three result pages with `readPages: true`;
+  Nearby uses snippets only to reduce latency and provider usage. Both features
   remain separate from one-shot chat search; `pro` requires explicit `confirmHighCost: true`.
   Completed task reports are persisted, while source snippets are not separately persisted in the
   source metadata. Provider quotas/billing are account-dependent and are not controlled by the
@@ -118,8 +120,8 @@ _Implementation notes reconciled during the provider-wiring audit._
   search and returns a deterministic street-level mapped result only when the device reports
   accuracy within ±500 m and the map includes a road; otherwise it returns an explicitly approximate
   area. Each Nearby **Find places** action also starts a live web search for newer local leads using
-  only a reverse-geocoded named area, never raw coordinates. Up to three result pages are read with
-  the preferred configured website extractor. These dated, attributed web mentions remain separate
+  only a reverse-geocoded named area, never raw coordinates. Results use search snippets only; page
+  extraction is opt-in through the places API. These dated, attributed web mentions remain separate
   from mapped listings: they receive no inferred coordinates or distances and do not verify a street
   address, opening status, or physical existence. The optional precise-address fallback research also
   continues to use only an area label. The reply includes coordinates, reported accuracy, and a map
@@ -138,8 +140,9 @@ _Implementation notes reconciled during the provider-wiring audit._
   the selected radius. Every nearby lookup makes a fresh request to each configured provider that is
   not quota-limited or in cooldown; unavailable sources are disclosed instead of replaced with samples.
   Each explicit Nearby page search additionally queries all configured web-search providers and may
-  extract up to three source pages; this uses the separate 10-per-hour live-place-search limit and
-  may incur account-specific web-search or extraction costs. Job search also queries live providers,
+  use search snippets by default; page extraction is opt-in. This uses the separate 10-per-hour
+  live-place-search limit and may incur account-specific web-search costs. Job search also queries
+  live providers,
   includes the current year and recent-opening terms, and ranks recent-dated sources ahead of
   undated and older sources; provider dates may not be the job-posting dates, so old or undated leads
   remain marked for direct verification rather than being presented as confirmed current vacancies.
@@ -226,7 +229,8 @@ _Implementation notes reconciled during the provider-wiring audit._
 - Observability: structured request logs and health checks exist; no metrics, no audit log
 
 ## Not implemented
-- Refresh-token rotation, logout/revocation, sessions, email verification, password recovery
+- Refresh-token rotation, per-token server-side logout/revocation, email verification, password
+  recovery, MFA
 - User preferences model
 - Socket.IO events for AI; authenticated HTTP generate/stream endpoints exist
 - Conversation summarisation/automatic retention, semantic or autonomous memory retrieval in the
@@ -277,8 +281,10 @@ _Implementation notes reconciled during the provider-wiring audit._
   the operator declares them).
 - Registration reveals whether an email is already registered (409). Fixing this properly needs
   email verification, which is not built yet.
-- Rate-limit counters are in memory: they reset on restart and are not shared between instances
-  (a shared store such as Redis will be needed when running more than one instance).
+- Production HTTP rate-limit counters use MongoDB with atomic shared windows and hashed keys;
+  development/tests use the in-memory store. AI usage-limit prechecks can still be exceeded by
+  concurrent requests; they are not atomic reservations. Location-provider quotas are separately
+  shared through MongoDB.
 - During a login lockout the correct password is also refused until the window ends. Limits are
   keyed on IP+email; IPv6 clients can rotate addresses inside their own range to dodge the limit.
 - Password rules are length-only; no breached-password check.

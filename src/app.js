@@ -23,7 +23,32 @@ export function createApp() {
   if (env.trustProxy) app.set("trust proxy", env.trustProxy);
 
   app.use(requestContext);
-  app.use(helmet());
+  app.use(helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        fontSrc: ["'self'", "data:"],
+        connectSrc: env.isProduction
+          ? ["'self'", "https:", "wss:"]
+          : ["'self'", "http:", "https:", "ws:", "wss:"],
+        workerSrc: ["'self'", "blob:"],
+        mediaSrc: ["'self'", "blob:", "data:"]
+      }
+    },
+    hsts: env.isProduction ? undefined : false
+  }));
+  app.use((req, res, next) => {
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self), accelerometer=(self), gyroscope=(self)");
+    next();
+  });
   app.use(cors({
     origin: [...env.clientOrigins],
     credentials: true,

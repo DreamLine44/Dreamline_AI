@@ -25,6 +25,10 @@ export function createRequireAuth({ loadUser, config = env }) {
       if (!user || user.status !== "active") {
         return next(new AppError("This account is not available.", 401, "ACCOUNT_UNAVAILABLE"));
       }
+      const tokenVersion = payload.tv ?? 0;
+      if ((user.tokenVersion ?? 0) !== tokenVersion) {
+        return next(new AppError("This session is no longer valid. Sign in again.", 401, "SESSION_REVOKED"));
+      }
       req.user = user;
       req.auth = { userId: String(user.id), role: user.role };
       return next();

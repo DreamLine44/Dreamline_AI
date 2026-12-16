@@ -13,8 +13,9 @@ a conversational companion combined with an authorized tool-using assistant.
 - structured JSON request logging (no query strings, no credentials)
 - centralized error handling that never leaks internal details to clients
 - security headers, explicit-origin CORS, request-size limits
-- layered rate limiting (global, per-IP+email login, per-IP login ceiling, sign-up)
-- user registration and login, bcrypt password hashing
+- layered rate limiting (MongoDB-shared in production; per-IP+email login, per-IP login ceiling, sign-up)
+- user registration and login, bcrypt password hashing, password changes with session revocation,
+  and password-confirmed account deletion with associated account-data cleanup
 - short-lived JWT access tokens (HS256 pinned) checked against the database on every request
 - health (liveness) and readiness (real database ping) endpoints
 - **AI provider layer**: Groq, Gemini, OpenRouter, UnoRouter, Cloudflare Workers AI
@@ -102,14 +103,17 @@ a conversational companion combined with an authorized tool-using assistant.
   extractor. Extracted content is untrusted and is not automatically sent to the chat model.
 - **Live place and address research**: the Research page and authenticated
   `POST /api/v1/research/places` query all configured web-search providers in parallel for a named
-  place, business, landmark, or address, then read up to three result pages with the preferred
-  configured website extractor. Each Nearby **Find places** search also runs this live search using
-  a named area (never raw device coordinates) to surface newer web mentions alongside the separate
+  place, business, landmark, or address. Search snippets are returned by default; API clients may set
+  `readPages: true` to read up to three result pages with the preferred configured website extractor.
+  Nearby **Find places** searches use snippets only to reduce latency and provider usage. Each search
+  also runs this live search using a named area (never raw device coordinates) to surface newer web
+  mentions alongside the separate
   map-provider results. Map listings require a fresh fix within ±100 m; a fix up to ±5 km can still
   run area-only web research, clearly marked as imprecise and without mapped distances. Web findings
   show their source/date and whether a page was read; they are not distance-verified map listings,
   exact addresses, or confirmed opening hours. Place research is limited to 10 searches per account
-  per hour and may consume search or extraction provider quotas or credits.
+  per hour and may consume search or extraction provider quotas or credits; page extraction is opt-in
+  and may incur additional usage.
 - **Deep Research**: authenticated tasks use Tavily Deep Research when configured and augment its
   input with bounded live snippets from every configured web-search provider. If Tavily Deep
   Research is unavailable or cannot start, the task returns a clearly labeled report of live search
@@ -205,6 +209,8 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/auth/register` - create account (password: 10 characters minimum, 72 bytes maximum)
 - `POST /api/v1/auth/login` - sign in
 - `GET /api/v1/auth/me` - current authenticated account
+- `POST /api/v1/auth/password` - change password (`currentPassword`, `newPassword`); invalidates existing access tokens
+- `DELETE /api/v1/auth/account` - permanently delete the account and its stored account data (requires `{ "password": "..." }`)
 - `POST /api/v1/ai/generate` - authenticated AI response with automatic model/provider fail-over
 - `POST /api/v1/ai/images/generate` - authenticated image generation (`{ "prompt": "...", "size": "1024x1024" }`); limited to three requests per minute and eligible free UnoRouter models
 - `POST /api/v1/ai/stream` - authenticated AI response as server-sent events (SSE)
@@ -256,7 +262,8 @@ the returned changes and run your own tests before using them.
   returns API key material
 - `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
   never returns API key material
-- `POST /api/v1/research/places` - search configured live web providers for a named place or address
+- `POST /api/v1/research/places` - search configured live web providers for a named place or address;
+  optionally set `{ "readPages": true }` to extract up to three result pages
 - `POST /api/v1/research/tasks` - start authenticated Deep Research or a clearly labeled live-search
   report (requires a unique `Idempotency-Key`; defaults to `mini`; `pro` additionally requires
   `confirmHighCost: true`)
@@ -618,15 +625,17 @@ have not verified.
 
 ## Running behind a proxy / load balancer
 
-Set `TRUST_PROXY` to the number of proxies in front of the app (for example `1`). Left at `0`,
-every client behind the proxy shares one rate-limit bucket. Do not set it when the app is
-directly exposed, because clients could then spoof their IP address.
+Set `TRUST_PROXY` to the number of proxies in front of the app (for example `1`) so IP-based
+limits use the client address. Do not set it when the app is directly exposed, because clients
+could then spoof their IP address. Production HTTP rate-limit counters are shared through MongoDB;
+development and tests use the in-memory store.
 
 ## Security notes
 
 - Never commit `.env`. Use HTTPS in production. Keep provider keys server-side.
-- Access tokens last 15 minutes. Disabled accounts are rejected immediately, and roles are
-  read from the database, not from the token.
-- Refresh-token rotation, logout/revocation, email verification and password recovery are
-  not implemented yet.
+- Access tokens last 15 minutes. Disabled accounts are rejected immediately, roles are read from
+  the database, and password changes revoke existing tokens. Browser sign-out clears the local
+  token but does not individually revoke it server-side; it expires within 15 minutes.
+- Password recovery and email verification are not implemented. Authenticator-based MFA is not
+  required; the sign-in flow remains email and password.
 - This is not a production security sign-off. See Known limitations in the status document.

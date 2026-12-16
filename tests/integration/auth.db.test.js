@@ -16,6 +16,11 @@ describe("auth against a real MongoDB", { skip }, () => {
   const post = (path, body) => fetch(`${base}/api/v1${path}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
   });
+  const remove = (path, token, body) => fetch(`${base}/api/v1${path}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
   const me = (token) => fetch(`${base}/api/v1/auth/me`, { headers: { authorization: `Bearer ${token}` } });
   const creds = { displayName: "Alex", email: "alex@example.com", password: "correct-horse-battery" };
 
@@ -101,5 +106,23 @@ describe("auth against a real MongoDB", { skip }, () => {
   it("NoSQL-injection style login payloads are rejected as invalid credentials", async () => {
     const res = await post("/auth/login", { email: { $gt: "" }, password: { $gt: "" } });
     assert.equal(res.status, 401);
+  });
+
+  it("deletes an account only after password confirmation and revokes its access token", async () => {
+    const registration = await post("/auth/register", {
+      ...creds,
+      email: "delete@example.com"
+    });
+    const { data } = await registration.json();
+
+    const rejected = await remove("/auth/account", data.accessToken, { password: "wrong-password-1" });
+    assert.equal(rejected.status, 401);
+    assert.ok(await User.findById(data.user.id));
+
+    const deleted = await remove("/auth/account", data.accessToken, { password: creds.password });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual((await deleted.json()).data, { deleted: true });
+    assert.equal(await User.findById(data.user.id), null);
+    assert.equal((await me(data.accessToken)).status, 401);
   });
 });

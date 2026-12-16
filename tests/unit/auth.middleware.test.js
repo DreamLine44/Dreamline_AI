@@ -64,6 +64,13 @@ test("disabled or deleted accounts are rejected immediately, even with an unexpi
   assert.equal((await run(token, async () => null)).error.code, "ACCOUNT_UNAVAILABLE");
 });
 
+test("tokens are rejected after password change revokes the session version", async () => {
+  const token = signAccessToken({ ...dbUser, tokenVersion: 0 });
+  const { error } = await run(token, async () => ({ ...dbUser, tokenVersion: 1 }));
+  assert.equal(error.code, "SESSION_REVOKED");
+  assert.equal(error.statusCode, 401);
+});
+
 test("a database failure while loading the account surfaces as an error, not as a success", async () => {
   const token = signAccessToken(dbUser);
   const { req, error } = await run(token, async () => { throw new Error("db down"); });

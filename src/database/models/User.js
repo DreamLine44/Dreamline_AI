@@ -33,6 +33,13 @@ const userSchema = new mongoose.Schema({
     type: String,
     enum: ["active", "disabled"],
     default: "active"
+  },
+  tokenVersion: {
+    type: Number,
+    required: true,
+    default: 0,
+    min: 0,
+    select: false
   }
 }, { timestamps: true, versionKey: false });
 
