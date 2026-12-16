@@ -10,6 +10,8 @@ import { createInternetIntelligence } from "./research/createInternetIntelligenc
 import { mongoResearchTaskStore } from "./research/researchTask.store.js";
 import { createLocationServices } from "./location/createLocationServices.js";
 import { MongoLocationProviderQuota } from "./location/MongoLocationProviderQuota.js";
+import { mongoUserStore } from "./auth/user.store.js";
+import { LiveVoiceService } from "./voice/liveVoiceService.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -18,6 +20,7 @@ let shuttingDown = false;
 const discoveryAbort = new AbortController();
 let discoveryLoop;
 let freeModelLoop;
+let liveVoice;
 
 async function shutdown(signal, exitCode = 0) {
   if (shuttingDown) return;
@@ -26,6 +29,7 @@ async function shutdown(signal, exitCode = 0) {
   discoveryAbort.abort(); // do not let a slow provider hold the process open
   discoveryLoop?.stop();
   freeModelLoop?.stop();
+  liveVoice?.close();
 
   server.close(async (error) => {
     if (error) logger.error("HTTP server close failed", { error: error.message });
@@ -47,6 +51,15 @@ async function shutdown(signal, exitCode = 0) {
 async function start() {
   // Invalid AI configuration (bad URL, malformed models file...) must stop startup loudly.
   const usageStore = new MongoUsageStore();
+  liveVoice = new LiveVoiceService({
+    server,
+    apiPrefix: env.apiPrefix,
+    clientOrigins: env.clientOrigins,
+    apiKey: env.openAiLiveApiKey,
+    loadUser: (id) => mongoUserStore.findById(id),
+    logger
+  });
+  app.locals.liveVoice = liveVoice;
   const ai = createAiRuntime({ config: loadAiConfig(process.env, { isProduction: env.isProduction }), logger, usageStore });
   app.locals.ai = ai;
   const locationQuota = new MongoLocationProviderQuota({ config: env });

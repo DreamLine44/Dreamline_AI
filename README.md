@@ -488,20 +488,27 @@ English or Spanish language pack and select on-device recognition. Local mode fa
 not fall back to remote recognition. Dictation is reviewed by default; automatic sending is an
 explicit preference.
 
-Optional local continuous voice conversation requires on-device recognition, automatic sending, and
-spoken replies; users start and stop the session explicitly. It continues through the existing
-authenticated conversation, context, research, and location paths, but is turn-based rather than a
-full-duplex streaming audio session. A fixed voice-action registry handles supported app actions;
-location tracking requires explicit confirmation. Browser `SpeechSynthesis` supports available system voices, English/Spanish language,
-speed, pitch, volume, and optional auto-play. Optional barge-in uses a local Web Audio volume
-threshold monitor only while speech playback is active; it is best-effort, not a trained VAD model.
-Microphone capture is not sent to DreamLine by this monitor, although the selected recognition mode
-still applies after speech is detected. No server voice credentials or new environment variables
-are required.
+Real-time voice chat is a separate, explicitly started full-duplex WebSocket session. Configure
+`OPENAI_LIVE_API_KEY` on the backend; without it the chat button stays unavailable, while regular
+speech dictation continues to work. The browser captures mono PCM16 audio at 24 kHz with an
+AudioWorklet, and the backend relays it to OpenAI without exposing the provider key or the user's
+long-lived access token to the WebSocket. A short-lived, single-use ticket authenticates the
+connection. Only one live voice session per account is allowed, and sessions end after 30 minutes.
 
-“Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, raw-audio upload, and
-native iOS/Android speech frameworks are not implemented or device-tested. Do not treat this web app
-as a background or always-listening assistant.
+GPT-Live handles live audio and transcripts; each substantive user turn is delegated into the
+existing authenticated DreamLine chat stream. This preserves the active conversation's memory,
+research, location, and life-mode behavior, and saves the recognized user message and assistant
+reply in that conversation. Spoken replies are streamed back as audio; they do not depend on browser
+speech synthesis or the dictation preferences. Microphone audio and transcripts are sent to OpenAI
+for this feature, and OpenAI Live/model usage may be billed separately. Users must start and end the
+session explicitly. Browser `SpeechSynthesis` remains available for optional playback of ordinary
+text-chat replies. Optional barge-in for ordinary synthesized replies uses a local Web Audio volume
+threshold monitor; it is best-effort, not a trained VAD model.
+
+“Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, and native iOS/Android
+speech frameworks are not implemented or device-tested. Do not treat this web app as a background
+or always-listening assistant. Live audio has not been verified against a configured OpenAI Live
+account or on a physical mobile device.
 Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
 the persistent “Always share location” option is off. Asking “Where am I?” triggers a reverse-
 geocoder lookup; “what places are around me?” and requests for nearby categories use the configured

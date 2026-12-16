@@ -163,19 +163,19 @@ _Implementation notes reconciled during the provider-wiring audit._
   billable provider calls. Configured production nearby requests use provider HTTP APIs directly.
   Provider quotas, key permissions, data coverage, and billing controls are not verified against the
   user's accounts.
-- **Browser voice (web capability only)**: browser speech recognition supports English/Spanish
-  dictation, transcript review, and explicitly opted-in auto-send through the same authenticated
-  conversation pipeline. On-device recognition is gated on browser `processLocally` and a ready
-  language pack; local mode has no remote fallback. Optional continuous turns require local
-  recognition and auto-send. A fixed command registry handles supported app actions, with explicit
-  confirmation before location tracking. Browser Speech Synthesis supports available voices,
-  rate/pitch/volume, language selection, and optional auto-play. Optional barge-in uses local Web
-  Audio volume monitoring while speaking; it is best-effort, not a trained VAD model. Browser
-  recognition may process audio externally; DreamLine does not receive raw audio through that
-  legacy path. Voice turns use the same free-only model-routing policy as text chat. Free provider
-  access may still have quotas, availability limits, or changing terms. Wake words,
-  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines,
-  and background voice execution remain unimplemented or unverified.
+- **Browser and live voice**: browser speech recognition supports English/Spanish dictation,
+  transcript review, and explicitly opted-in auto-send through the authenticated conversation
+  pipeline. On-device recognition is gated on browser `processLocally` and an installed language
+  pack; local mode has no remote fallback. Optional GPT-Live voice chat uses a server-authenticated
+  WebSocket relay and 24 kHz PCM16 AudioWorklet capture. The backend keeps the OpenAI Live key
+  server-side and issues one-use, short-lived tickets. GPT-Live delegates substantive turns through
+  the current DreamLine chat stream, preserving conversation history, memory, and saved messages.
+  Configure `OPENAI_LIVE_API_KEY`; OpenAI Live and model usage may be billed. This feature has not
+  been verified against a configured Live account or on a physical mobile device. Browser
+  Speech Synthesis remains optional for ordinary chat replies. Optional barge-in for synthesized
+  replies uses local Web Audio volume monitoring; it is best-effort, not a trained VAD model.
+  Wake words, Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines, and
+  background voice execution remain unimplemented or unverified.
 - **Browser chat MVP**: same-origin sign-up/sign-in, authenticated chat shell, recent conversation
   list, new conversation on first message, and incremental SSE rendering.
 

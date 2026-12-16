@@ -179,6 +179,7 @@ export const env = Object.freeze({
   trustProxy: trustProxyHops > 0 ? trustProxyHops : false,
   mongoUri: readString("MONGODB_URI"),
   mongoServerSelectionTimeoutMs: readInt("MONGODB_SERVER_SELECTION_TIMEOUT_MS", 15000, { min: 1000, max: 60000 }),
+  openAiLiveApiKey: readString("OPENAI_LIVE_API_KEY"),
   tavilyApiKey: readString("TAVILY_API_KEY"),
   exaApiKey: readString("EXA_API_KEY"),
   firecrawlApiKey: readString("FIRECRAWL_API_KEY"),
