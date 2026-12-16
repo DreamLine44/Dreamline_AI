@@ -27,8 +27,9 @@ function normalizeLocation(payload, precise, latitude, longitude) {
   const region = safePart(address.state || address.region || address.province);
   const country = safePart(address.country);
   const road = precise ? safePart(address.road ?? address.pedestrian ?? address.residential) : null;
+  const houseNumber = precise ? safePart(address.house_number) : null;
   const street = road
-    ? [safePart(address.house_number), road].filter(Boolean).join(" ")
+    ? [houseNumber, road].filter(Boolean).join(" ")
     : null;
   const neighbourhood = precise ? safePart(address.neighbourhood ?? address.suburb ?? address.quarter) : null;
   const countryCode = typeof address.country_code === "string" && /^[a-z]{2}$/i.test(address.country_code)
@@ -48,6 +49,7 @@ function normalizeLocation(payload, precise, latitude, longitude) {
     ...(locality ? { locality } : {}),
     ...(administrativeArea ? { administrativeArea } : {}),
     ...(street ? { street } : {}),
+    ...(houseNumber ? { houseNumber } : {}),
     ...(neighbourhood ? { neighbourhood } : {}),
     ...(region ? { region } : {}),
     ...(country ? { country } : {}),

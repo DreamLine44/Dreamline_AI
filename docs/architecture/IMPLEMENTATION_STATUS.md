@@ -104,9 +104,11 @@ _Implementation notes reconciled during the provider-wiring audit._
   those capabilities.
   Reverse geocoding defaults to an area-level lookup rounded to three decimal places (about a
   100 m grid); a separately disclosed opt-in can send unrounded coordinates for the best available
-  address. LocationIQ is preferred, followed by Geoapify and TomTom; if no provider returns a street,
-  the rate-limited OpenStreetMap Nominatim service is used as a last resort. Only one selected provider
-  result is returned. Provider failures trigger a five-minute in-process cooldown. Requests use a
+  address. Precise lookup checks all configured commercial reverse-geocoding providers concurrently
+  (LocationIQ, Geoapify, and TomTom), then uses rate-limited OpenStreetMap Nominatim; it selects the
+  most specific result and includes provider findings when multiple sources respond. These sources
+  may share underlying map data and do not independently verify the physical location. Provider
+  failures trigger a five-minute in-process cooldown. Requests use a
   five-second per-provider timeout and a twelve-second
   total budget. Nearby POI searches always call configured live providers and are not cached;
   reverse-geocoding has a separate bounded TTL cache. Location-dependent web research requires the user
@@ -115,8 +117,10 @@ _Implementation notes reconciled during the provider-wiring audit._
   resulting place label in the search query. “Where am I?” uses reverse geocoding before any web
   search and returns a deterministic street-level mapped result only when the device reports
   accuracy within ±500 m and the map includes a road; otherwise it returns an explicitly approximate
-  area. The reply includes coordinates, reported accuracy, and a map link. The result is not
-  independently verified against the physical building.
+  area. On the Nearby page, users may separately opt in to search configured web sources if precise
+  lookup returns only an area; only the area label, not coordinates, is sent, and snippets are shown
+  as unverified context rather than street-address evidence. The reply includes coordinates, reported
+  accuracy, and a map link. The result is not independently verified against the physical building.
   Each location-aware chat question now requests a fresh high-accuracy fix even when persistent
   location sharing is off; each Nearby page geocode/place action also refreshes before calling its
   provider. Generic “what places are nearby/around me?” requests and specific categories use Google

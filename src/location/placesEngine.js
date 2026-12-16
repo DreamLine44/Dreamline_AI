@@ -270,8 +270,9 @@ function locationFromParts(parts, { provider, precise, countryCode = null, latit
   const region = cleanText(parts.region);
   const country = cleanText(parts.country);
   const road = precise ? cleanText(parts.road) : null;
+  const houseNumber = precise ? cleanText(parts.houseNumber) : null;
   const street = road
-    ? [cleanText(parts.houseNumber), road].filter(Boolean).join(" ")
+    ? [houseNumber, road].filter(Boolean).join(" ")
     : null;
   const neighbourhood = precise ? cleanText(parts.neighbourhood) : null;
   const label = [...new Set([street, neighbourhood, locality, administrativeArea, region, country].filter(Boolean))].join(", ");
@@ -285,6 +286,7 @@ function locationFromParts(parts, { provider, precise, countryCode = null, latit
     ...(locality ? { locality } : {}),
     ...(administrativeArea ? { administrativeArea } : {}),
     ...(street ? { street } : {}),
+    ...(houseNumber ? { houseNumber } : {}),
     ...(neighbourhood ? { neighbourhood } : {}),
     ...(region ? { region } : {}),
     ...(country ? { country } : {}),
@@ -299,6 +301,29 @@ function locationFromParts(parts, { provider, precise, countryCode = null, latit
       : provider === "tomtom"
         ? "https://www.tomtom.com/"
         : "https://locationiq.com/"
+  };
+}
+
+function locationSpecificity(result) {
+  return Number(Boolean(result.street)) * 16
+    + Number(Boolean(result.houseNumber)) * 4
+    + Number(Boolean(result.neighbourhood)) * 8
+    + Number(Boolean(result.locality)) * 4
+    + Number(Boolean(result.administrativeArea)) * 2
+    + Number(Boolean(result.region))
+    + Number(Boolean(result.country));
+}
+
+function withProviderMatches(result, locationResults) {
+  if (locationResults.length < 2) return result;
+  return {
+    ...result,
+    providerMatches: locationResults.map(({ provider, label, attribution, attributionUrl }) => ({
+      provider,
+      label,
+      attribution,
+      attributionUrl
+    }))
   };
 }
 
@@ -403,6 +428,12 @@ export class PlacesEngine {
       ...(this.config.geoapifyApiKey ? ["geoapify"] : []),
       ...(this.config.tomtomApiKey ? ["tomtom"] : [])
     ];
+  }
+
+  #reverseWithProvider(provider, input) {
+    if (provider === "geoapify") return this.#reverseGeoapify(input);
+    if (provider === "locationiq") return this.#reverseLocationIq(input);
+    return this.#reverseTomTom(input);
   }
 
   get provider() {
@@ -762,31 +793,45 @@ export class PlacesEngine {
       throw new AppError("No reverse-geocoding provider is configured. Enable OpenStreetMap fallback or configure a provider API key.", 503, "REVERSE_GEOCODE_UNCONFIGURED");
     }
 
-    let firstAreaResult;
+    const locationResults = [];
     let lastError;
     const deadline = this.now() + this.totalTimeoutMs;
-    for (const provider of providers) {
+    if (precise) {
+      const activeProviders = providers.filter((provider) => !this.#isCoolingDown(provider));
+      const outcomes = await Promise.allSettled(activeProviders.map((provider) => {
+        if (signal?.aborted) {
+          throw new AppError("The location lookup was cancelled.", 499, "REQUEST_CANCELLED");
+        }
+        return this.#reverseWithProvider(provider, { latitude, longitude, precise, signal, deadline });
+      }));
       if (signal?.aborted) throw new AppError("The location lookup was cancelled.", 499, "REQUEST_CANCELLED");
-      if (this.#isCoolingDown(provider)) continue;
-      try {
-        const input = { latitude, longitude, precise, signal, deadline };
-        const result = provider === "geoapify"
-          ? await this.#reverseGeoapify(input)
-          : provider === "locationiq"
-            ? await this.#reverseLocationIq(input)
-            : await this.#reverseTomTom(input);
-        if (!result) continue;
-        if (precise && result.precision !== "address") {
-          firstAreaResult ??= result;
+      for (let index = 0; index < outcomes.length; index++) {
+        const outcome = outcomes[index];
+        const provider = activeProviders[index];
+        if (outcome.status === "fulfilled") {
+          if (outcome.value) locationResults.push(outcome.value);
           continue;
         }
-        this.#cacheSet(cacheKey, result);
-        return result;
-      } catch (error) {
-        if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+        const error = outcome.reason;
         if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
         lastError = error;
         this.#noteProviderFailure(provider, error);
+      }
+    } else {
+      for (const provider of providers) {
+        if (signal?.aborted) throw new AppError("The location lookup was cancelled.", 499, "REQUEST_CANCELLED");
+        if (this.#isCoolingDown(provider)) continue;
+        try {
+          const result = await this.#reverseWithProvider(provider, { latitude, longitude, precise, signal, deadline });
+          if (!result) continue;
+          this.#cacheSet(cacheKey, result);
+          return result;
+        } catch (error) {
+          if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
+          if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
+          lastError = error;
+          this.#noteProviderFailure(provider, error);
+        }
       }
     }
     if (this.nominatim && !signal?.aborted) {
@@ -803,10 +848,11 @@ export class PlacesEngine {
           signal,
           timeoutMs: Math.min(this.timeoutMs, remainingMs)
         });
-        if (osmResult && (osmResult.precision === "address" || !firstAreaResult)) {
+        if (osmResult && !precise) {
           this.#cacheSet(cacheKey, osmResult);
           return osmResult;
         }
+        if (osmResult) locationResults.push(osmResult);
       } catch (error) {
         if (signal?.aborted || error?.code === "REQUEST_CANCELLED") throw error;
         if (error?.code === "LOCATION_QUOTA_STORE_UNAVAILABLE") throw error;
@@ -818,9 +864,13 @@ export class PlacesEngine {
         lastError = error;
       }
     }
-    if (firstAreaResult) {
-      this.#cacheSet(cacheKey, firstAreaResult);
-      return firstAreaResult;
+    if (locationResults.length) {
+      const bestResult = locationResults.reduce((best, result) =>
+        locationSpecificity(result) > locationSpecificity(best) ? result : best
+      );
+      const result = withProviderMatches(bestResult, locationResults);
+      this.#cacheSet(cacheKey, result);
+      return result;
     }
     if (lastError) throw lastError;
     throw new AppError("No place name was found for these coordinates.", 404, "REVERSE_GEOCODE_NOT_FOUND");

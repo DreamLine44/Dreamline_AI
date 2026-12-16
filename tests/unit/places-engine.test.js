@@ -514,7 +514,7 @@ test("LocationIQ is only used for nearby search after explicit entitlement opt-i
   assert.equal(result.provider, "locationiq");
 });
 
-test("reverse geocoding prefers LocationIQ as the single authoritative area source", async () => {
+test("precise reverse geocoding prefers richer LocationIQ data and checks other configured sources", async () => {
   const calls = [];
   const engine = new PlacesEngine({
     config: config({
@@ -539,14 +539,14 @@ test("reverse geocoding prefers LocationIQ as the single authoritative area sour
     longitude: -16.58,
     precise: true
   });
-  assert.deepEqual(calls, ["us1.locationiq.com"]);
+  assert.deepEqual(calls, ["us1.locationiq.com", "api.geoapify.com"]);
   assert.equal(result.provider, "locationiq");
   assert.equal(result.precision, "address");
   assert.match(result.label, /Market Road/);
   assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
 });
 
-test("reverse geocoding falls back from LocationIQ to Geoapify, never TomTom", async () => {
+test("precise reverse geocoding falls back to Geoapify and checks configured TomTom data", async () => {
   const calls = [];
   const engine = new PlacesEngine({
     config: config({
@@ -573,10 +573,54 @@ test("reverse geocoding falls back from LocationIQ to Geoapify, never TomTom", a
     longitude: -16.58,
     precise: true
   });
-  assert.deepEqual(calls, ["us1.locationiq.com", "api.geoapify.com"]);
+  assert.deepEqual(calls, ["us1.locationiq.com", "api.geoapify.com", "api.tomtom.com"]);
   assert.equal(result.provider, "geoapify");
   assert.equal(result.precision, "address");
   assert.match(result.label, /12 Market Road/);
+});
+
+test("precise reverse geocoding compares street-level results from each configured geocoder", async () => {
+  const calls = [];
+  const engine = new PlacesEngine({
+    config: config({ locationIqApiKey: "locationiq-test-key" }),
+    fetchImpl: async (url) => {
+      const requestUrl = new URL(url);
+      calls.push(requestUrl.hostname);
+      if (requestUrl.hostname === "us1.locationiq.com") {
+        return Response.json({
+          address: {
+            house_number: "12",
+            road: "Market Road",
+            city: "Banjul",
+            country: "The Gambia",
+            country_code: "gm"
+          }
+        });
+      }
+      return Response.json({
+        results: [{
+          street: "Market Road",
+          city: "Banjul",
+          country: "The Gambia",
+          country_code: "gm"
+        }]
+      });
+    }
+  });
+
+  const result = await engine.reverseGeocode({
+    latitude: 13.45,
+    longitude: -16.58,
+    precise: true
+  });
+
+  assert.deepEqual(calls, ["us1.locationiq.com", "api.geoapify.com"]);
+  assert.equal(result.provider, "locationiq");
+  assert.equal(result.precision, "address");
+  assert.deepEqual(result.providerMatches.map(({ provider, label }) => ({ provider, label })), [
+    { provider: "locationiq", label: "12 Market Road, Banjul, The Gambia" },
+    { provider: "geoapify", label: "Market Road, Banjul, The Gambia" }
+  ]);
 });
 
 test("TomTom provides device reverse geocoding when it is the configured provider", async () => {
@@ -611,7 +655,7 @@ test("TomTom provides device reverse geocoding when it is the configured provide
   assert.equal(requests, 1);
 });
 
-test("precise reverse geocoding retains only the preferred provider area when no street is found", async () => {
+test("precise reverse geocoding selects the most specific area and preserves provider findings", async () => {
   let calls = 0;
   const engine = new PlacesEngine({
     config: config({
@@ -650,7 +694,10 @@ test("precise reverse geocoding retains only the preferred provider area when no
   assert.equal(result.provider, "locationiq");
   assert.match(result.label, /^Busumbala, Kombo North,/);
   assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
-  assert.equal("providerMatches" in result, false);
+  assert.deepEqual(result.providerMatches.map(({ provider, label }) => ({ provider, label })), [
+    { provider: "locationiq", label: "Busumbala, Kombo North, West Coast, The Gambia" },
+    { provider: "geoapify", label: "Yundum, Kombo South, West Coast, The Gambia" }
+  ]);
   await engine.reverseGeocode({
     latitude: 13.334268,
     longitude: -16.671602,
