@@ -696,6 +696,7 @@ test("TomTom provides device reverse geocoding when it is the configured provide
 
 test("precise reverse geocoding follows agreement and excludes a conflicting TomTom area", async () => {
   let calls = 0;
+  let openStreetMapCalls = 0;
   const engine = new PlacesEngine({
     config: config({
       locationIqApiKey: "locationiq-test-key",
@@ -736,6 +737,23 @@ test("precise reverse geocoding follows agreement and excludes a conflicting Tom
           }
         }]
       });
+    },
+    nominatim: {
+      async reverseGeocode() {
+        openStreetMapCalls++;
+        return {
+          provider: "openstreetmap",
+          label: "Busumbala, Kombo North, West Coast, The Gambia",
+          precision: "area",
+          locality: "Busumbala",
+          administrativeArea: "Kombo North",
+          region: "West Coast",
+          country: "The Gambia",
+          countryCode: "GM",
+          attribution: "© OpenStreetMap contributors",
+          attributionUrl: "https://www.openstreetmap.org/copyright"
+        };
+      }
     }
   });
   const result = await engine.reverseGeocode({
@@ -748,7 +766,9 @@ test("precise reverse geocoding follows agreement and excludes a conflicting Tom
   assert.match(result.plusCode, /^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}$/);
   assert.deepEqual(result.providerMatches.map(({ provider, label }) => ({ provider, label })), [
     { provider: "locationiq", label: "Busumbala, Kombo North, West Coast, The Gambia" },
-    { provider: "geoapify", label: "Busumbala, Kombo North, West Coast, The Gambia" }
+    { provider: "geoapify", label: "Busumbala, Kombo North, West Coast, The Gambia" },
+    { provider: "openstreetmap", label: "Busumbala, Kombo North, West Coast, The Gambia" },
+    { provider: "tomtom", label: "Yundum, Kombo South, West Coast, The Gambia" }
   ]);
   assert.deepEqual(result.ignoredProviders, ["tomtom"]);
   await engine.reverseGeocode({
@@ -757,6 +777,7 @@ test("precise reverse geocoding follows agreement and excludes a conflicting Tom
     precise: true
   });
   assert.equal(calls, 3, "the consensus result should be cached after all configured providers are tried");
+  assert.equal(openStreetMapCalls, 1, "the comparison includes the OpenStreetMap result");
 });
 
 test("reverse-geocode cache does not merge nearby precise fixes", async () => {
@@ -802,6 +823,13 @@ test("non-precise cache hit recomputes the Plus Code for the requested coordinat
   assert.equal(first.label, second.label);
   assert.notEqual(first.plusCode, second.plusCode);
   assert.equal(second.plusCode, encodePlusCode(13.45049, -16.58049));
+  await engine.reverseGeocode({
+    latitude: 13.45049,
+    longitude: -16.58049,
+    precise: false,
+    forceRefresh: true
+  });
+  assert.equal(calls, 2, "a forced refresh bypasses the cached area result");
 });
 
 test("provider URLs use approved hosts and every nearby lookup makes a fresh request", async () => {

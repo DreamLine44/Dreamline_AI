@@ -9,6 +9,12 @@ const MAX_CLOSE_RESULTS = 14;
 const MAX_EXTENDED_RESULTS = MAX_RESULTS - MAX_CLOSE_RESULTS;
 const CLOSE_PLACES_RADIUS_METERS = 1000;
 const PROVIDER_COOLDOWN_MS = 5 * 60_000;
+const REVERSE_PROVIDER_PRIORITY = Object.freeze({
+  locationiq: 0,
+  geoapify: 1,
+  openstreetmap: 2,
+  tomtom: 3
+});
 const PROVIDER_ATTRIBUTION = Object.freeze({
   geoapify: { label: "Geoapify", attribution: "Powered by Geoapify · © OpenStreetMap contributors", url: "https://www.geoapify.com/" },
   locationiq: { label: "LocationIQ", attribution: "Search by LocationIQ.com · © OpenStreetMap contributors", url: "https://locationiq.com/" },
@@ -373,24 +379,25 @@ function selectConsensusLocation(locationResults) {
   );
   const selected = ranked[0].candidate;
   const matches = trustedResults.filter((result) => locationsCompatible(selected, result));
-  const tomtom = locationResults.filter((result) => result.provider === "tomtom");
-  const compatibleTomTom = tomtom.filter((result) => matches.every((match) => locationsCompatible(match, result)));
-  const compatibleResults = [...matches, ...compatibleTomTom];
   const ignoredProviders = locationResults
-    .filter((result) => !compatibleResults.includes(result))
+  .filter((result) => !matches.includes(result) && !locationsCompatible(selected, result))
     .map(({ provider }) => provider);
   return {
     result: selected,
-    matches: compatibleResults,
+    matches: locationResults,
     ignoredProviders
   };
 }
 
 function withProviderMatches(result, locationResults, ignoredProviders = []) {
   if (locationResults.length < 2 && !ignoredProviders.length) return result;
+  const orderedResults = [...locationResults].sort((first, second) =>
+    (REVERSE_PROVIDER_PRIORITY[first.provider] ?? Number.MAX_SAFE_INTEGER)
+      - (REVERSE_PROVIDER_PRIORITY[second.provider] ?? Number.MAX_SAFE_INTEGER)
+  );
   return {
     ...result,
-    providerMatches: locationResults.map(({ provider, label, attribution, attributionUrl }) => ({
+    providerMatches: orderedResults.map(({ provider, label, attribution, attributionUrl }) => ({
       provider,
       label,
       attribution,
@@ -845,18 +852,21 @@ export class PlacesEngine {
     }), precise, latitude, longitude);
   }
 
-  async reverseGeocode({ latitude, longitude, precise = false, signal }) {
+  async reverseGeocode({ latitude, longitude, precise = false, forceRefresh = false, signal }) {
     if (!isCoordinate(latitude, longitude)) {
       throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
     }
     if (typeof precise !== "boolean") {
       throw new AppError("Precise lookup must be enabled or disabled.", 400, "INVALID_LOCATION_PRECISION");
     }
+    if (typeof forceRefresh !== "boolean") {
+      throw new AppError("Force refresh must be enabled or disabled.", 400, "INVALID_LOCATION_REFRESH");
+    }
     const cacheKey = JSON.stringify([
       "reverse", cacheCoordinate(precise ? latitude : Number(latitude.toFixed(3))),
       cacheCoordinate(precise ? longitude : Number(longitude.toFixed(3))), precise
     ]);
-    const cached = this.#cacheGet(cacheKey);
+    const cached = forceRefresh ? null : this.#cacheGet(cacheKey);
     if (cached) {
       const plusCode = encodePlusCode(latitude, longitude);
       return plusCode ? { ...cached, plusCode } : cached;

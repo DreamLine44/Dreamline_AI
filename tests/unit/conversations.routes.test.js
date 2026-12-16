@@ -1477,7 +1477,7 @@ test("where-am-I remains approximate when the map has no street-level result", a
   });
 });
 
-test("where-am-I discloses a user-confirmed pin and still returns a Plus Code", async () => {
+test("where-am-I identifies a user-selected pin without presenting it as measured GPS accuracy", async () => {
   const store = new FakeConversationStore();
   const timestamp = new Date().toISOString();
   const geocoder = {
@@ -1495,8 +1495,53 @@ test("where-am-I discloses a user-confirmed pin and still returns a Plus Code", 
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.match(body.data.response.text, /You confirmed this position by dragging the map pin\./);
+    assert.match(body.data.response.text, /map-pin position you selected/i);
+    assert.match(body.data.response.text, /not a GPS fix or device-measured accuracy/i);
+    assert.doesNotMatch(body.data.response.text, /±10 m|reported accuracy: ±10 m/i);
     assert.match(body.data.response.text, /Plus Code: [23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2}/);
+  });
+});
+
+test("nearby answers describe a user-selected pin without assigning it device GPS accuracy", async () => {
+  const store = new FakeConversationStore();
+  const places = {
+    async searchNearby() {
+      return {
+        provider: "geoapify",
+        category: "Nearby places",
+        radiusMeters: 1000,
+        results: [{
+          name: "Central Market",
+          category: "Market",
+          distanceMeters: 250,
+          coordinates: { latitude: 13.45, longitude: -16.58 },
+          googleMapsUri: "https://maps.google.com/?q=central-market",
+          directionsUrl: "https://maps.google.com/?q=central-market"
+        }],
+        unavailableProviders: [],
+        attribution: "Powered by Geoapify",
+        attributionUrl: "https://www.geoapify.com/"
+      };
+    }
+  };
+
+  await withServer({ store, places }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/messages`, {
+      content: "Find nearby places.",
+      locationContext: {
+        latitude: 13.454321,
+        longitude: -16.578901,
+        accuracy: 10,
+        timestamp: new Date().toISOString(),
+        userConfirmed: true
+      }
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(body.data.response.text, /distances are from the selected map pin/i);
+    assert.doesNotMatch(body.data.response.text, /device-reported accuracy: ±10 m/i);
   });
 });
 

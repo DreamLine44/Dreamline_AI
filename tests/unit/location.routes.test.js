@@ -51,7 +51,7 @@ test("reverse-geocode route forwards valid coordinates and returns only an appro
   await withServer({ geocoder }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/reverse-geocode`, { latitude: 13.454321, longitude: -16.578901 });
     assert.equal(response.status, 200);
-    assert.deepEqual(received, { latitude: 13.454321, longitude: -16.578901, precise: false });
+    assert.deepEqual(received, { latitude: 13.454321, longitude: -16.578901, precise: false, forceRefresh: false });
     assert.deepEqual((await response.json()).data, {
       label: "Banjul, The Gambia",
       precision: "area",
@@ -75,10 +75,16 @@ test("reverse-geocode route forwards an explicit precise lookup choice", async (
     const response = await post(`${baseUrl}/reverse-geocode`, {
       latitude: 13.454321,
       longitude: -16.578901,
-      precise: true
+      precise: true,
+      forceRefresh: true
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(received, { latitude: 13.454321, longitude: -16.578901, precise: true });
+    assert.deepEqual(received, {
+      latitude: 13.454321,
+      longitude: -16.578901,
+      precise: true,
+      forceRefresh: true
+    });
     assert.deepEqual((await response.json()).data, { label: "12 Main Road", precision: "address" });
   });
 });
@@ -96,7 +102,8 @@ test("reverse-geocode route validates coordinates and rejects unsupported payloa
       { latitude: 91, longitude: 0 },
       { latitude: 0, longitude: "0" },
       { latitude: 0, longitude: 0, accuracy: 10 },
-      { latitude: 0, longitude: 0, precise: "yes" }
+      { latitude: 0, longitude: 0, precise: "yes" },
+      { latitude: 0, longitude: 0, forceRefresh: "yes" }
     ]) {
       const response = await post(`${baseUrl}/reverse-geocode`, body);
       assert.equal(response.status, 400);

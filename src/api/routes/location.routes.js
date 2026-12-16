@@ -13,7 +13,7 @@ import {
 } from "../../location/providerRateLimit.js";
 
 const COORDINATE_KEYS = new Set(["latitude", "longitude"]);
-const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise"]);
+const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise", "forceRefresh"]);
 const NEARBY_KEYS = new Set([...COORDINATE_KEYS, "accuracy", "timestamp", "category", "radiusMeters", "remember"]);
 
 export function createLocationRouter({
@@ -105,7 +105,8 @@ export function createLocationRouter({
       body.latitude < -90 || body.latitude > 90 ||
       typeof body.longitude !== "number" || !Number.isFinite(body.longitude) ||
       body.longitude < -180 || body.longitude > 180 ||
-      (body.precise !== undefined && typeof body.precise !== "boolean")
+      (body.precise !== undefined && typeof body.precise !== "boolean") ||
+      (body.forceRefresh !== undefined && typeof body.forceRefresh !== "boolean")
     ) {
       throw new AppError("Provide valid latitude and longitude coordinates.", 400, "INVALID_LOCATION");
     }
@@ -115,7 +116,8 @@ export function createLocationRouter({
     const result = await service.reverseGeocode({
       latitude: body.latitude,
       longitude: body.longitude,
-      precise: body.precise ?? false
+      precise: body.precise ?? false,
+      forceRefresh: body.forceRefresh ?? false
     });
     res.status(200).json({ success: true, data: result });
   }));

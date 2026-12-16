@@ -580,10 +580,10 @@ function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, w
   const locationArea = locationDetails?.label;
   const locationPrecision = locationDetails?.precision ?? "area";
   const locationProvider = locationDetails?.provider;
-  const movementContext = location.movementState
+  const movementContext = !location.userConfirmed && location.movementState
     ? ` GPS movement estimate captured with this fix: state ${location.movementState}, evidence source ${location.movementSource}, device-reported speed ${location.speedKmh === null ? "unavailable" : `${location.speedKmh.toFixed(1)} km/h`}. This is a rough location-provider estimate, not accelerometer confirmation. If the state is uncertain, say movement could not be determined; do not infer stationary or moving.`
     : "";
-  const courseContext = location.headingDegrees !== undefined
+  const courseContext = !location.userConfirmed && location.headingDegrees !== undefined
     ? ` GPS course over ground: ${location.headingDegrees === null ? "unavailable or too slow to determine" : `${location.headingDegrees.toFixed(0)} degrees`}. This is direction of travel, not the direction the device or user is facing.`
     : "";
   const placeSummary = nearbyPlaces
@@ -609,7 +609,7 @@ function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, w
     ? ` The Plus Code for these coordinates is ${plusCode}; it is an offline-computed grid reference (about 14x14 m), useful where street addresses are not mapped.`
     : "";
   const confirmedContext = location.userConfirmed
-    ? " The user dragged the map pin to confirm this position themselves, so treat it as user-confirmed rather than a device GPS fix."
+    ? " The user selected this position by dragging the map pin; it is not a device GPS fix. Its accuracy field is not device-measured, and movement/speed/course fields do not apply."
     : "";
   const geocodeContext = locationArea
     ? locationPrecision === "address"
@@ -619,7 +619,7 @@ function addOneTimeLocation(messages, location, locationDetails, nearbyPlaces, w
   const nearbyProvider = locationProviderLabel(nearbyPlaces?.provider);
   const context = {
     role: "system",
-    content: `The user explicitly shared a one-time device location captured at ${location.timestamp}${includeCoordinates ? `: latitude ${location.latitude.toFixed(6)}, longitude ${location.longitude.toFixed(6)}` : ""}, with device-reported accuracy of approximately ${Math.round(location.accuracy)} meters.${movementContext}${courseContext}${confirmedContext}${geocodeContext}${plusCodeContext}${nearbyPlaces ? ` A ${nearbyProvider} nearby search was retrieved at ${new Date().toISOString()} within ${nearbyPlaces.radiusMeters} metres; these mapped results may be incomplete and opening status is not verified. For a nearby-place request, this result list is the complete evidence set: only name places present in it, and do not add candidates from memory or general web results. If the list is empty, say no mapped places were found; do not guess. Attribution: ${nearbyPlaces.attributionUrl}. Results: ${JSON.stringify(placeSummary)}` : ""}${weather ? ` Current-weather observation (not a forecast): ${JSON.stringify(weatherSummary)}. Distinguish the provider observation time from retrieval time.` : ""} Treat device coordinates as approximate and current only for this response. Do not claim a street address that is not returned by the geocoder or independent confirmation of the exact building. Do not claim a nearby service or emergency resource unless verified. Do not repeat raw coordinates unnecessarily.`
+    content: `${location.userConfirmed ? "The user selected a map-pin position" : "The user explicitly shared a one-time device location"} captured at ${location.timestamp}${includeCoordinates ? `: latitude ${location.latitude.toFixed(6)}, longitude ${location.longitude.toFixed(6)}` : ""}${location.userConfirmed ? "; its accuracy is not device-measured." : `, with device-reported accuracy of approximately ${Math.round(location.accuracy)} meters.`}${movementContext}${courseContext}${confirmedContext}${geocodeContext}${plusCodeContext}${nearbyPlaces ? ` A ${nearbyProvider} nearby search was retrieved at ${new Date().toISOString()} within ${nearbyPlaces.radiusMeters} metres; these mapped results may be incomplete and opening status is not verified. For a nearby-place request, this result list is the complete evidence set: only name places present in it, and do not add candidates from memory or general web results. If the list is empty, say no mapped places were found; do not guess. Attribution: ${nearbyPlaces.attributionUrl}. Results: ${JSON.stringify(placeSummary)}` : ""}${weather ? ` Current-weather observation (not a forecast): ${JSON.stringify(weatherSummary)}. Distinguish the provider observation time from retrieval time.` : ""} Treat the shared position as approximate and current only for this response. Do not claim a street address that is not returned by the geocoder or independent confirmation of the exact building. Do not claim a nearby service or emergency resource unless verified. Do not repeat raw coordinates unnecessarily.`
   };
   return [...messages.slice(0, -1), context, messages[messages.length - 1]];
 }
@@ -1169,12 +1169,12 @@ function nearbyPlacesResponse(nearbyPlaces, location, responseLanguage, { webRes
   const accuracy = Math.round(location.accuracy);
   const confirmedText = location.userConfirmed
     ? spanish
-      ? " Confirmaste esta posición arrastrando el pin del mapa."
-      : " You confirmed this position by dragging the map pin."
+      ? " Las distancias parten del pin seleccionado; no hay una precisión GPS medida para esta posición."
+      : " Distances are from the selected map pin; no device-measured GPS accuracy is available for this position."
     : "";
   const disclaimer = spanish
-    ? `Distancias aproximadas en línea recta desde la ubicación actual compartida (precisión indicada por el dispositivo: ±${accuracy} m); ordenadas de menor a mayor. Los datos de ${providerSummary} pueden estar incompletos o desactualizados y no confirman que un lugar siga funcionando o esté abierto.${confirmedText}`
-    : `Approximate straight-line distances from your shared current device fix (device-reported accuracy: ±${accuracy} m), sorted nearest first; up to 20 matching listings are returned. ${providerSummary} data may be incomplete or outdated and does not confirm a place is still operating or open.${confirmedText}`;
+    ? `${location.userConfirmed ? "Distancias aproximadas en línea recta desde el pin seleccionado" : `Distancias aproximadas en línea recta desde la ubicación actual compartida (precisión indicada por el dispositivo: ±${accuracy} m)`}; ordenadas de menor a mayor. Los datos de ${providerSummary} pueden estar incompletos o desactualizados y no confirman que un lugar siga funcionando o esté abierto.${confirmedText}`
+    : `${location.userConfirmed ? "Approximate straight-line distances from your selected map pin" : `Approximate straight-line distances from your shared current device fix (device-reported accuracy: ±${accuracy} m)`}, sorted nearest first; up to 20 matching listings are returned. ${providerSummary} data may be incomplete or outdated and does not confirm a place is still operating or open.${confirmedText}`;
   const attribution = nearbyPlaces.attribution ?? providerName;
   const attributionUrl = nearbyPlaces.attributionUrl ?? "https://maps.google.com/";
   const attributionLinks = (nearbyPlaces.providers ?? []).map(({ id, attribution: label, attributionUrl: url }) =>
@@ -1221,16 +1221,30 @@ function locationResponse(locationDetails, location, responseLanguage) {
   const plusCodeText = plusCode ? ` Plus Code: ${plusCode}.` : "";
   const confirmedText = location.userConfirmed
     ? spanish
-      ? " Confirmaste esta posición arrastrando el pin del mapa."
-      : " You confirmed this position by dragging the map pin."
+      ? " Esta es la posición del pin que seleccionaste, no una ubicación GPS ni una precisión medida por el dispositivo."
+      : " This is the map-pin position you selected, not a GPS fix or device-measured accuracy."
     : "";
+  const locationDescription = location.userConfirmed
+    ? spanish ? "La posición seleccionada en el mapa" : "The map-pin position you selected"
+    : spanish
+      ? `La ubicación actual de tu dispositivo (incertidumbre indicada: ±${accuracy} m; capturada ${capturedAt})`
+      : `Your current device fix (reported uncertainty ±${accuracy} m, captured ${capturedAt})`;
+  const coordinateSource = location.userConfirmed
+    ? spanish ? "Coordenadas seleccionadas en el mapa" : "Map-selected coordinates"
+    : spanish ? "Coordenadas del dispositivo" : "Device coordinates";
+  const uncertainty = location.userConfirmed
+    ? spanish ? "La posición seleccionada no tiene una precisión GPS medida." : "The selected map-pin position has no device-measured GPS accuracy."
+    : spanish ? `Tu dispositivo informa una incertidumbre de ±${accuracy} m.` : `Your device reports ±${accuracy} m uncertainty.`;
+  const accuracyText = location.userConfirmed
+    ? ""
+    : spanish ? ` (precisión indicada: ±${accuracy} m)` : ` (reported accuracy: ±${accuracy} m)`;
   const text = spanish
     ? hasStreetAddress
-      ? `La ubicación actual de tu dispositivo (incertidumbre indicada: ±${accuracy} m; capturada ${capturedAt}) corresponde a **${locationDetails.label}** según ${providerName}.${confirmedText} Es una dirección a nivel de calle devuelta por el mapa, no una confirmación independiente del edificio o la entrada exactos. Coordenadas del dispositivo: ${coordinates} (precisión indicada: ±${accuracy} m).${plusCodeText} Ver en el mapa: ${mapUrl.href}`
-      : `Tu dispositivo informa una incertidumbre de ±${accuracy} m. ${providerName} devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}.${confirmedText} Esto no confirma tu localidad, calle o edificio exactos. Coordenadas del dispositivo: ${coordinates} (precisión indicada: ±${accuracy} m).${plusCodeText} Ver en el mapa: ${mapUrl.href}`
+      ? `${locationDescription} corresponde a **${locationDetails.label}** según ${providerName}.${confirmedText} Es una dirección a nivel de calle devuelta por el mapa, no una confirmación independiente del edificio o la entrada exactos. ${coordinateSource}: ${coordinates}${accuracyText}.${plusCodeText} Ver en el mapa: ${mapUrl.href}`
+      : `${uncertainty} ${providerName} devolvió **${locationDetails.label}** como resultado aproximado de ${spanishPlaceLevel}.${confirmedText} Esto no confirma tu localidad, calle o edificio exactos. ${coordinateSource}: ${coordinates}${accuracyText}.${plusCodeText} Ver en el mapa: ${mapUrl.href}`
     : hasStreetAddress
-      ? `Your current device fix (reported uncertainty ±${accuracy} m, captured ${capturedAt}) maps to **${locationDetails.label}**.${confirmedText} This is a street-level ${providerName} reverse-geocoding result, not independent confirmation of the exact building or entrance. Device coordinates: ${coordinates} (reported accuracy: ±${accuracy} m).${plusCodeText} Open on a map: ${mapUrl.href}`
-      : `Your device reports ±${accuracy} m uncertainty. ${providerName} returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location.${confirmedText} It did not provide a street-level address, so I can't verify your exact locality, street, or building. Device coordinates: ${coordinates} (reported accuracy: ±${accuracy} m).${plusCodeText} Open on a map: ${mapUrl.href}`;
+      ? `${locationDescription} maps to **${locationDetails.label}** according to ${providerName}.${confirmedText} This is a street-level ${providerName} reverse-geocoding result, not independent confirmation of the exact building or entrance. ${coordinateSource}: ${coordinates}${accuracyText}.${plusCodeText} Open on a map: ${mapUrl.href}`
+      : `${uncertainty} ${providerName} returned **${locationDetails.label}** as an approximate ${placeLevel} match, not a confirmed current location.${confirmedText} It did not provide a street-level address, so I can't verify your exact locality, street, or building. ${coordinateSource}: ${coordinates}${accuracyText}.${plusCodeText} Open on a map: ${mapUrl.href}`;
 
   return {
     text,
