@@ -239,6 +239,8 @@ the returned changes and run your own tests before using them.
 - `DELETE /api/v1/life/memories/:memoryId` - permanently delete a saved memory
 - `GET /api/v1/ai/providers` - administrator-only provider/model readiness diagnostics; never
   returns API keys or provider endpoints
+- Regular-user AI, research, and location responses omit internal provider/model identifiers and
+  diagnostics; required source attributions remain visible
 - `GET /api/v1/research/status` - report research feature availability without exposing provider
   configuration details
 - `POST /api/v1/research/extract` - extract one page (`{ "url": "https://..." }`); authenticated

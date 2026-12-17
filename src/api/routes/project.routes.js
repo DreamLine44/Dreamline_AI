@@ -51,7 +51,7 @@ export function createProjectRouter({ authenticate = requireAuth, resolveService
     const scope = clientAbortScope(req, res);
     try {
       if (req.body?.confirmProviderProcessing !== "true") {
-        throw new AppError("Confirm that eligible source files may be sent for AI analysis.", 400, "PROJECT_PROVIDER_CONSENT_REQUIRED");
+        throw new AppError("Confirm that eligible source files may be sent for AI analysis.", 400, "PROJECT_AI_CONSENT_REQUIRED");
       }
       if (!req.file || !Buffer.isBuffer(req.file.buffer)) {
         throw new AppError("Choose one ZIP archive or source file to audit.", 400, "PROJECT_FILE_REQUIRED");

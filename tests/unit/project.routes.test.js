@@ -60,7 +60,7 @@ test("project audit requires provider consent before contacting the AI", async (
     const body = await response.json();
 
     assert.equal(response.status, 400);
-    assert.equal(body.error.code, "PROJECT_PROVIDER_CONSENT_REQUIRED");
+    assert.equal(body.error.code, "PROJECT_AI_CONSENT_REQUIRED");
     assert.equal(called, false);
   });
 });

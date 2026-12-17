@@ -126,10 +126,24 @@ VOICE_DOMAIN=voice.example.com
 LIVE_VOICE_SERVICE_TOKEN=replace-with-the-generated-token
 ```
 
-Install the included proxy unit. It refuses to start without both values:
+Install Caddy using its official Ubuntu/Debian package repository:
+
+```bash
+sudo apt install --yes debian-keyring debian-archive-keyring apt-transport-https curl
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo chmod o+r /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+sudo chmod o+r /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update
+sudo apt install caddy
+```
+
+Copy the included proxy configuration and unit. Stop the package's default
+Caddy service so the authenticated unit is the only process binding ports 80/443:
 
 ```bash
 sudo cp /opt/dreamline-ai/voice-service/deploy/dreamline-voice-proxy.service /etc/systemd/system/
+sudo systemctl disable --now caddy
 sudo systemctl daemon-reload
 sudo systemctl enable --now dreamline-voice-proxy
 sudo systemctl status dreamline-voice-proxy

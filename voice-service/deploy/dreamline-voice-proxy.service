@@ -5,16 +5,25 @@ After=network-online.target
 
 [Service]
 Type=simple
+User=caddy
+Group=caddy
 EnvironmentFile=/etc/dreamline-voice.env
 ExecStartPre=/usr/bin/test -n ${VOICE_DOMAIN}
 ExecStartPre=/usr/bin/test -n ${LIVE_VOICE_SERVICE_TOKEN}
 ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile
 Restart=on-failure
 RestartSec=5
+StateDirectory=caddy
+StateDirectoryMode=0750
+Environment=XDG_DATA_HOME=/var/lib/caddy
+Environment=XDG_CONFIG_HOME=/etc/caddy
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+ReadWritePaths=/var/lib/caddy
 
 [Install]
 WantedBy=multi-user.target

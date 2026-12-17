@@ -30,6 +30,7 @@ import {
 } from "../../research/freshness.js";
 import { encodePlusCode } from "../../location/plusCode.js";
 import { clientAbortScope, writeSse } from "../../core/http/sse.js";
+import { normalizePublicError } from "../../core/middleware/errorHandler.js";
 import { logger } from "../../core/utils/logger.js";
 import { textOf } from "../../ai/request.js";
 import { normalizeConversationSources } from "../../conversations/sources.js";
@@ -1540,13 +1541,12 @@ async function saveAssistant(store, req, conversationId, text, sources = []) {
 }
 
 function streamError(error, requestId, lifeMemorySaved = false) {
-  const operational = error?.isOperational === true;
-  const statusCode = operational && Number.isInteger(error.statusCode) ? error.statusCode : 500;
-  const message = statusCode >= 500 ? "The conversation response failed. Please try again." : error.message;
+  const { statusCode, code, message: safeMessage } = normalizePublicError(error);
+  const message = statusCode >= 500 ? "The conversation response failed. Please try again." : safeMessage;
   return {
     success: false,
     error: {
-      code: statusCode >= 500 ? "INTERNAL_ERROR" : operational ? error.code : "INTERNAL_ERROR",
+      code: statusCode >= 500 ? "INTERNAL_ERROR" : code,
       message: lifeMemorySaved ? `${message} Your note was saved to My Life, but the AI could not answer this time.` : message,
     },
     requestId

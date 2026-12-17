@@ -30,15 +30,31 @@ test("production: unexpected errors never leak their message, stack or debug fie
   assert.doesNotMatch(raw, /ECONNREFUSED|hunter2|10\.0\.3\.7|stack|debugMessage/);
 });
 
-test("development: unexpected errors include a debugMessage to help the developer", async () => {
+test("development: unexpected errors never expose debug messages to the client", async () => {
   const { body } = await request(false, leaky);
-  assert.match(body.error.debugMessage, /ECONNREFUSED/);
+  assert.equal(body.error.debugMessage, undefined);
+  assert.doesNotMatch(JSON.stringify(body), /ECONNREFUSED|10\.0\.3\.7/);
 });
 
 test("AppError messages and details are returned as authored", async () => {
   const { status, body } = await request(true, () => new AppError("Nope.", 403, "FORBIDDEN_THING", [{ field: "x" }]));
   assert.equal(status, 403);
   assert.deepEqual(body.error, { code: "FORBIDDEN_THING", message: "Nope.", details: [{ field: "x" }] });
+});
+
+test("provider diagnostics and API-key configuration details are hidden from clients", async () => {
+  const { status, body } = await request(false, () => new AppError(
+    "The Tavily API key was rejected. Check TAVILY_API_KEY.",
+    502,
+    "RESEARCH_AUTH_FAILED",
+    { providerId: "tavily", apiKey: "private-test-value" }
+  ));
+  assert.equal(status, 502);
+  assert.deepEqual(body.error, {
+    code: "SERVICE_UNAVAILABLE",
+    message: "The service is currently unavailable. Please try again later."
+  });
+  assert.doesNotMatch(JSON.stringify(body), /Tavily|TAVILY_API_KEY|tavily|private-test-value|providerId/);
 });
 
 test("duplicate-key, cast and validation errors map to safe 4xx responses", async () => {

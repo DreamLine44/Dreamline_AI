@@ -1382,7 +1382,9 @@ test("chat model preflight failures prevent location and web providers from bein
       }
     });
     assert.equal(response.status, 503);
-    assert.equal((await response.json()).error.code, "NO_SUITABLE_MODEL");
+    const body = await response.json();
+    assert.equal(body.error.code, "SERVICE_UNAVAILABLE");
+    assert.equal(body.error.message, "The service is currently unavailable. Please try again later.");
     assert.equal(providerCalls, 0);
   });
 });
@@ -2309,7 +2311,7 @@ test("research extraction mode requires one URL and rejects an irrelevant search
       researchProvider: "exa"
     });
     assert.equal(wrongProvider.status, 400);
-    assert.equal((await wrongProvider.json()).error.code, "INVALID_RESEARCH_PROVIDER");
+    assert.equal((await wrongProvider.json()).error.code, "BAD_REQUEST");
     assert.equal(store.messages.length, 0);
   });
 });
@@ -2324,7 +2326,7 @@ test("a research provider cannot be selected when research is disabled", async (
     });
 
     assert.equal(response.status, 400);
-    assert.equal((await response.json()).error.code, "INVALID_RESEARCH_PROVIDER");
+    assert.equal((await response.json()).error.code, "BAD_REQUEST");
   });
 });
 
@@ -2345,7 +2347,7 @@ test("an unavailable research provider is rejected before storing the user messa
     });
 
     assert.equal(response.status, 400);
-    assert.equal((await response.json()).error.code, "WEB_SEARCH_PROVIDER_UNAVAILABLE");
+    assert.equal((await response.json()).error.code, "BAD_REQUEST");
     assert.equal(store.messages.length, 0);
   });
 });

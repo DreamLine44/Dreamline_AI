@@ -498,7 +498,7 @@ test("search-only Deep Research returns the report and sources without provider 
   });
 });
 
-test("polling a pending task reports provider unavailability explicitly", async () => {
+test("polling a pending task reports generic unavailability without provider details", async () => {
   const store = new FakeResearchTaskStore();
   const task = await store.create({
     userId: "user-1",
@@ -511,18 +511,20 @@ test("polling a pending task reports provider unavailability explicitly", async 
   await withServer({ store, service: undefined }, async ({ baseUrl }) => {
     const response = await fetch(`${baseUrl}/tasks/${task._id}`);
     assert.equal(response.status, 503);
-    assert.equal((await response.json()).error.code, "DEEP_RESEARCH_UNAVAILABLE");
+    const body = await response.json();
+    assert.equal(body.error.code, "SERVICE_UNAVAILABLE");
+    assert.equal(body.error.message, "The service is currently unavailable. Please try again later.");
   });
 });
 
-test("starting deep research without configured providers explains the server setup options", async () => {
+test("starting deep research without service configuration reports generic unavailability", async () => {
   const store = new FakeResearchTaskStore();
   await withServer({ store, service: undefined }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/tasks`, { input: "compare options" });
     assert.equal(response.status, 503);
     const body = await response.json();
-    assert.equal(body.error.code, "DEEP_RESEARCH_UNAVAILABLE");
-    assert.equal(body.error.message, "Deep research is currently unavailable.");
+    assert.equal(body.error.code, "SERVICE_UNAVAILABLE");
+    assert.equal(body.error.message, "The service is currently unavailable. Please try again later.");
   });
 });
 

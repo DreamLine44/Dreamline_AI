@@ -3,6 +3,7 @@ import { AppError } from "../../core/errors/AppError.js";
 import { asyncHandler } from "../../core/middleware/asyncHandler.js";
 import { requireAuth } from "../../auth/auth.middleware.js";
 import { createRateLimiter } from "../../core/middleware/rateLimit.js";
+import { normalizePublicError } from "../../core/middleware/errorHandler.js";
 import { logger } from "../../core/utils/logger.js";
 import { clientAbortScope, writeSse } from "../../core/http/sse.js";
 
@@ -40,13 +41,12 @@ function getService(req, resolver) {
 }
 
 function streamError(error, requestId) {
-  const operational = error?.isOperational === true;
-  const statusCode = operational && Number.isInteger(error.statusCode) ? error.statusCode : 500;
+  const { statusCode, code, message } = normalizePublicError(error);
   return {
     success: false,
     error: {
-      code: statusCode >= 500 ? "INTERNAL_ERROR" : operational ? error.code : "INTERNAL_ERROR",
-      message: statusCode >= 500 ? "The AI stream failed. Please try again." : error.message,
+      code: statusCode >= 500 ? "INTERNAL_ERROR" : code,
+      message: statusCode >= 500 ? "The AI stream failed. Please try again." : message,
     },
     requestId
   };

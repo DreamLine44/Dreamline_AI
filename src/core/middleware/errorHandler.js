@@ -1,4 +1,3 @@
-import { env } from "../../config/env.js";
 import { logger } from "../utils/logger.js";
 
 const CLIENT_ERRORS = {
@@ -14,11 +13,30 @@ const CLIENT_ERRORS = {
   429: ["RATE_LIMITED", "Too many requests. Please try again later."]
 };
 
-// Turns any thrown value into a safe { statusCode, code, message, details } triple.
-// Only errors we authored (AppError) or recognise by type may influence the client message.
-// Everything else gets a generic message so internal details never reach the client.
-function normalize(error) {
+const PRIVATE_DIAGNOSTIC_CODE = /(?:^|_)(?:PROVIDER|MODEL)(?:_|$)|^(?:TAVILY|JINA|WEB_SEARCH|WEBSITE_EXTRACTION|OPENWEATHER|GEOAPIFY|LOCATIONIQ|TOMTOM|NEARBY_SEARCH|LOCATION_LOOKUP|LOCATION_QUOTA|REVERSE_GEOCODE_UNCONFIGURED|WEATHER_(?:AUTH|PROVIDER|RATE|INVALID|TIMEOUT)|RESEARCH_(?:AUTH|QUOTA|RATE|FAILED|TIMEOUT|INVALID)|DEEP_RESEARCH_UNAVAILABLE|AI_REQUEST_FAILED|AI_PROVIDERS_UNAVAILABLE|AI_INVALID_IMAGE_REQUEST|AI_CLARIFICATION_NEEDED)/i;
+const PRIVATE_DIAGNOSTIC_MESSAGE = /\b[A-Z0-9_]*(?:API_KEY|SERVICE_URL)\b|\b(?:Tavily|Jina Reader|Geoapify|LocationIQ|TomTom|OpenWeather|Open-Meteo|Google Places)\b|\b(?:provider|providers|model)\b/i;
+
+function privateDiagnosticError(error) {
+  return PRIVATE_DIAGNOSTIC_CODE.test(error?.code ?? "")
+    || PRIVATE_DIAGNOSTIC_MESSAGE.test(error?.message ?? "");
+}
+
+function normalizePrivateError(error) {
+  const statusCode = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+  if (statusCode === 429) {
+    return { statusCode, code: "RATE_LIMITED", message: "Too many requests. Please try again later." };
+  }
+  if (statusCode >= 500) {
+    return { statusCode, code: "SERVICE_UNAVAILABLE", message: "The service is currently unavailable. Please try again later." };
+  }
+  const [code, message] = CLIENT_ERRORS[statusCode] ?? ["CLIENT_ERROR", "The request could not be processed."];
+  return { statusCode, code, message };
+}
+
+// Only safe, user-meaningful error data is returned to the client.
+export function normalizePublicError(error) {
   if (error?.isOperational) {
+    if (privateDiagnosticError(error)) return normalizePrivateError(error);
     return { statusCode: error.statusCode, code: error.code, message: error.message, details: error.details };
   }
 
@@ -62,11 +80,11 @@ function normalize(error) {
   return { statusCode: 500, code: "INTERNAL_ERROR", message: "An unexpected error occurred." };
 }
 
-export function createErrorHandler({ isProduction }) {
+export function createErrorHandler() {
   return function errorHandler(error, req, res, next) {
     if (res.headersSent) return next(error);
 
-    const { statusCode, code, message, details } = normalize(error);
+    const { statusCode, code, message, details } = normalizePublicError(error);
     const responseMessage = req.lifeMemorySaved === true && statusCode >= 500
       ? `${message} Your note was saved to My Life, but the AI could not answer this time.`
       : message;
@@ -87,12 +105,11 @@ export function createErrorHandler({ isProduction }) {
       error: {
         code,
         message: responseMessage,
-        ...(details ? { details } : {}),
-        ...(!isProduction && statusCode >= 500 ? { debugMessage: error?.message } : {})
+        ...(details ? { details } : {})
       },
       requestId: req.id
     });
   };
 }
 
-export const errorHandler = createErrorHandler({ isProduction: env.isProduction });
+export const errorHandler = createErrorHandler();
