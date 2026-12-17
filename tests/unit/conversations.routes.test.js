@@ -1164,14 +1164,26 @@ test("streaming validates the selected response language and adds it to the shar
     assert.equal((await invalid.json()).error.code, "INVALID_RESPONSE_LANGUAGE");
     assert.equal(store.messages.length, 0);
 
+    const invalidVoiceMode = await post(`${baseUrl}/${conversationId}/stream`, {
+      content: "Hola",
+      voiceMode: "yes"
+    });
+    assert.equal(invalidVoiceMode.status, 400);
+    assert.equal((await invalidVoiceMode.json()).error.code, "INVALID_VOICE_MODE");
+    assert.equal(store.messages.length, 0);
+
     const response = await post(`${baseUrl}/${conversationId}/stream`, {
       content: "Hola",
-      responseLanguage: "es-ES"
+      responseLanguage: "es-ES",
+      voiceMode: true
     });
     assert.equal(response.status, 200);
     await response.text();
     assert.ok(received.messages.some((message) =>
       message.role === "system" && message.content.includes("selected response language is Spanish")
+    ));
+    assert.ok(received.messages.some((message) =>
+      message.role === "system" && message.content.includes("Voice conversation: answer in natural spoken language")
     ));
   });
 });
