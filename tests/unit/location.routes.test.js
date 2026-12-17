@@ -5,12 +5,12 @@ import test from "node:test";
 import { createLocationRouter } from "../../src/api/routes/location.routes.js";
 import { createErrorHandler } from "../../src/core/middleware/errorHandler.js";
 
-async function withServer({ weather, geocoder, places, userId = "user-1" }, run) {
+async function withServer({ weather, geocoder, places, userId = "user-1", role = "user" }, run) {
   const app = express();
   app.use(express.json());
   app.use("/api/v1/location", createLocationRouter({
     authenticate(req, res, next) {
-      req.auth = { userId };
+      req.auth = { userId, role };
       next();
     },
     resolveWeather: () => weather,
@@ -43,6 +43,9 @@ test("reverse-geocode route forwards valid coordinates and returns only an appro
         precision: "area",
         locality: "Banjul",
         country: "The Gambia",
+        provider: "openstreetmap",
+        providerMatches: [{ provider: "tomtom", label: "Banjul", attribution: "TomTom", attributionUrl: "https://tomtom.com/" }],
+        ignoredProviders: ["tomtom"],
         attribution: "© OpenStreetMap contributors",
         attributionUrl: "https://www.openstreetmap.org/copyright"
       };
@@ -57,6 +60,7 @@ test("reverse-geocode route forwards valid coordinates and returns only an appro
       precision: "area",
       locality: "Banjul",
       country: "The Gambia",
+      hasAlternativeMatch: true,
       attribution: "© OpenStreetMap contributors",
       attributionUrl: "https://www.openstreetmap.org/copyright"
     });
@@ -127,7 +131,7 @@ test("weather route returns provider data for authenticated, valid coordinates",
     configured: true,
     async currentWeather(coordinates) {
       received = coordinates;
-      return { location: "Dakar", temperatureC: 29 };
+      return { location: "Dakar", temperatureC: 29, provider: "open-meteo" };
     }
   };
   await withServer({ weather }, async ({ baseUrl }) => {
@@ -175,14 +179,20 @@ test("forecast route is bounded, explicit and authenticated", async () => {
     configured: true,
     async forecast(input) {
       received = input;
-      return { location: "Dakar", periods: [{ at: "2025-01-01T00:00:00.000Z", condition: "clear", temperatureC: 29 }] };
+      return {
+        location: "Dakar",
+        provider: "open-meteo",
+        periods: [{ at: "2025-01-01T00:00:00.000Z", condition: "clear", temperatureC: 29 }]
+      };
     }
   };
   await withServer({ weather }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/forecast`, { latitude: 14.72, longitude: -17.47 });
     assert.equal(response.status, 200);
     assert.deepEqual(received, { latitude: 14.72, longitude: -17.47 });
-    assert.equal((await response.json()).data.location, "Dakar");
+    const data = (await response.json()).data;
+    assert.equal(data.location, "Dakar");
+    assert.doesNotMatch(JSON.stringify(data), /open-meteo/);
   });
 });
 
@@ -196,7 +206,9 @@ test("nearby route accepts only supported categories and bounded radii", async (
         provider: "google_places",
         category: "Pharmacy",
         radiusMeters: 1000,
-        results: [],
+        providers: [{ id: "google_places", attribution: "Google Maps", attributionUrl: "https://maps.google.com/" }],
+        unavailableProviders: ["geoapify"],
+        results: [{ name: "Example Pharmacy", provider: "google_places", providers: ["google_places"] }],
         attribution: "Google Maps",
         attributionUrl: "https://maps.google.com/"
       };
@@ -225,7 +237,19 @@ test("nearby route accepts only supported categories and bounded radii", async (
       radiusMeters: 1000
     });
     assert.ok(received.signal instanceof AbortSignal);
-    assert.equal((await response.json()).data.attribution, "Google Maps");
+    const data = (await response.json()).data;
+    assert.equal(data.attribution, "Google Maps");
+    assert.equal(data.hasUnavailableSources, true);
+    assert.deepEqual(data.attributions, [{ attribution: "Google Maps", attributionUrl: "https://maps.google.com/" }]);
+    assert.deepEqual(data.mapAttributions, []);
+    assert.deepEqual(data.results, [{
+      name: "Example Pharmacy",
+      mapEligible: false
+    }]);
+    assert.equal(data.provider, undefined);
+    assert.equal(data.providers, undefined);
+    assert.equal(data.unavailableProviders, undefined);
+    assert.equal(data.attributions[0].id, undefined);
 
     const generic = await post(`${baseUrl}/nearby`, {
       latitude: 14.72,
@@ -256,7 +280,19 @@ test("nearby route does not persist live results for later reuse", async () => {
   const places = {
     async searchNearby() {
       calls++;
-      return { provider: "geoapify", category: "Nearby places", radiusMeters: 5000, retrievedAt: timestamp, results: [] };
+      return {
+        provider: "geoapify",
+        providers: [{ id: "geoapify", attribution: "Powered by Geoapify", attributionUrl: "https://www.geoapify.com/" }],
+        category: "Nearby places",
+        radiusMeters: 5000,
+        retrievedAt: timestamp,
+        results: [{
+          name: "Example Cafe",
+          provider: "geoapify",
+          providers: ["geoapify"],
+          coordinates: { latitude: 14.72, longitude: -17.47 }
+        }]
+      };
     }
   };
   const location = { latitude: 14.72, longitude: -17.47, accuracy: 18, timestamp };
@@ -272,6 +308,14 @@ test("nearby route does not persist live results for later reuse", async () => {
     const second = await post(`${baseUrl}/nearby`, requestBody);
     assert.equal(first.status, 200);
     assert.equal(second.status, 200);
+    const data = (await first.json()).data;
+    assert.equal(data.results[0].mapEligible, true);
+    assert.equal(data.attributions[0].attribution, "Powered by Geoapify");
+    assert.equal(data.provider, undefined);
+    assert.equal(data.providers, undefined);
+    assert.equal(data.unavailableProviders, undefined);
+    assert.equal(data.results[0].provider, undefined);
+    assert.equal(data.results[0].providers, undefined);
     assert.equal(calls, 2);
 
     const cleared = await fetch(`${baseUrl}/nearby-context`, { method: "DELETE" });
@@ -310,16 +354,16 @@ test("nearby route rejects stale and imprecise fixes before calling the places p
   });
 });
 
-test("nearby provider status exposes no key material", async () => {
+test("nearby provider status is limited to administrators and exposes no key material", async () => {
   const places = { provider: "google_places", apiKey: "never-return-this-key" };
-  await withServer({ places }, async ({ baseUrl }) => {
+  await withServer({ places, role: "admin" }, async ({ baseUrl }) => {
     const response = await fetch(`${baseUrl}/nearby-provider`);
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, { provider: "google_places" });
   });
 });
 
-test("location provider diagnostics expose active and fallback providers without credentials", async () => {
+test("location provider diagnostics expose active and fallback providers only to administrators", async () => {
   await withServer({
     weather: { provider: "openweather", fallbackProvider: "open-meteo" },
     places: {
@@ -340,7 +384,8 @@ test("location provider diagnostics expose active and fallback providers without
         { id: "locationiq", configured: true },
         { id: "tomtom", configured: false }
       ]
-    }
+    },
+    role: "admin"
   }, async ({ baseUrl }) => {
     const response = await fetch(`${baseUrl}/providers`);
     assert.equal(response.status, 200);
@@ -365,5 +410,15 @@ test("location provider diagnostics expose active and fallback providers without
         ]
       }
     });
+  });
+});
+
+test("regular users cannot access location provider diagnostics", async () => {
+  await withServer({}, async ({ baseUrl }) => {
+    for (const path of ["/providers", "/nearby-provider"]) {
+      const response = await fetch(`${baseUrl}${path}`);
+      assert.equal(response.status, 404);
+      assert.equal((await response.json()).error.code, "NOT_FOUND");
+    }
   });
 });

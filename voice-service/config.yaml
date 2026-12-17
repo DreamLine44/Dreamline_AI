@@ -1,0 +1,34 @@
+schema_version: 1
+
+blocks:
+  vad:
+    kind: vad
+    backend: silero
+  stt:
+    kind: stt
+    backend: parakeet-tdt
+  llm:
+    kind: llm
+    backend: transformers
+    settings:
+      model_name: Qwen/Qwen3.5-4B
+      llm_gen_max_new_tokens: 128
+  tts:
+    kind: tts
+    backend: qwen3
+
+pipelines:
+  dreamline:
+    options:
+      enable_live_transcription: true
+    stages:
+      vad: vad
+      stt: stt
+      llm: llm
+      tts: tts
+
+runtime:
+  log_level: info
+  server:
+    host: 127.0.0.1
+    port: 8765

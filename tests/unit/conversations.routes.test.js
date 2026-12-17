@@ -388,6 +388,8 @@ test("message generation stores both messages and only forwards approved AI opti
     assert.equal(body.data.userMessage.content, "Hi");
     assert.equal(body.data.assistantMessage.content, "Hello back");
     assert.equal(body.data.conversation.messageCount, 2);
+    assert.deepEqual(body.data.response, { text: "Hello back", sources: [] });
+    assert.doesNotMatch(JSON.stringify(body.data), /provider:model|providerId|latencyMs|fallbackUsed/);
 
     const detail = await (await fetch(`${baseUrl}/${conversationId}`)).json();
     assert.deepEqual(detail.data.messages.map((m) => m.role), ["user", "assistant"]);
@@ -668,6 +670,14 @@ test("My Life chat automatically saves the user's message and uses the life-guid
     assert.match(context.content, /I am Muslim and my skill is electrical work/);
     assert.match(context.content, /faith, culture, values, skills/);
     assert.match(stream, /I’ll keep your faith/);
+
+    const genericConversation = await (await post(baseUrl, { title: "My Life Guide", kind: "life" })).json();
+    const genericResponse = await post(`${baseUrl}/${genericConversation.data.conversation.id}/stream`, {
+      content: "Explain how binary search works."
+    });
+    const genericBody = await genericResponse.text();
+    assert.equal(genericResponse.status, 200);
+    assert.doesNotMatch(genericBody, /not saved as a long-term My Life memory|personal information/);
   });
 });
 
@@ -1445,7 +1455,8 @@ test("where-am-I uses reverse geocoding before web search and reports the mapped
     const body = await response.text();
     assert.equal(response.status, 200);
     assert.match(body, /12 Main Road, Central, Banjul, The Gambia/);
-    assert.match(body, /street-level Geoapify reverse-geocoding result/);
+    assert.match(body, /street-level map data reverse-geocoding result/);
+    assert.doesNotMatch(body, /providerId|geoapify:/i);
     assert.match(body, /not independent confirmation of the exact building or entrance/);
     assert.match(body, /±24 m/);
     assert.match(body, /Device coordinates: 13\.45432, -16\.57890/);
@@ -1621,10 +1632,11 @@ test("where-am-I presents one preferred area and only its source", async () => {
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.match(body.data.response.text, /LocationIQ returned \*\*Kombo North, West Coast Division, The Gambia\*\* as an approximate/);
+    assert.match(body.data.response.text, /map data returned \*\*Kombo North, West Coast Division, The Gambia\*\* as an approximate/);
+    assert.doesNotMatch(body.data.response.text, /LocationIQ|TomTom/);
     assert.doesNotMatch(body.data.response.text, /Yundum|TomTom|disagree/);
     assert.equal(body.data.response.sources.length, 1);
-    assert.equal(body.data.response.sources[0].provider, "locationiq");
+    assert.equal("provider" in body.data.response.sources[0], false);
   });
 });
 
@@ -1770,9 +1782,9 @@ test("nearest-hospital question keeps mapped places separate from explicitly req
     assert.match(body.data.response.text, /850 m away/);
     assert.match(body.data.response.text, /Closest \(within 1\.0 km\)/);
     assert.match(body.data.response.text, /Further away/);
-    assert.match(body.data.response.text, /Some sources did not respond: TomTom/);
-    assert.match(body.data.response.text, /Live Tavily web search returned no usable listings/);
-    assert.match(body.data.response.text, /Geoapify data may be incomplete or outdated/);
+    assert.match(body.data.response.text, /Some sources were unavailable; these results are partial/);
+    assert.match(body.data.response.text, /Live web search returned no usable listings/);
+    assert.match(body.data.response.text, /Map data may be incomplete or outdated/);
     assert.equal(body.data.response.sources[0].url, "https://www.google.com/maps/search/?api=1&query=13.45%2C-16.58");
   });
 });
@@ -1977,7 +1989,7 @@ test("explicit web research supplements nearby mapped places without claiming we
     assert.doesNotMatch(searchQuery, /13\.454321|-16\.578901/);
     assert.equal(searchOptions.providerId, "exa");
     assert.match(body.data.response.text, /Mapped Restaurant/);
-    assert.match(body.data.response.text, /Live Exa web mentions near Busumbala/);
+    assert.match(body.data.response.text, /Live web mentions near Busumbala/);
     assert.match(body.data.response.text, /not map-verified; distance and current availability are unknown/);
     assert.match(body.data.response.text, /Restaurant directory for Busumbala/);
     assert.equal(body.data.response.sources.length, 2);
@@ -2040,7 +2052,7 @@ test("petrol-station wording with a typo returns mapped results and optional web
     });
     assert.equal(searchCalls, 1);
     assert.match(body, /Mapped Fuel Stop/);
-    assert.match(body, /Live Tavily web search returned no usable listings/);
+    assert.match(body, /Live web search returned no usable listings/);
     assert.doesNotMatch(body, /Speed Petrol Station|Manneh Kunda|Jah Oil Gas Station|99W4\+49W/);
   });
 });
@@ -2080,13 +2092,14 @@ test("Google Places chat results are returned live but not saved as Google conte
     const body = await response.json();
 
     assert.equal(response.status, 200);
-    assert.equal(body.data.response.transient, true);
+    assert.equal(body.data.response.notSaved, true);
+    assert.equal("transient" in body.data.response, false);
     assert.match(body.data.response.text, /Live Google Fuel Listing/);
     assert.match(body.data.response.text, /Google Maps/);
     assert.deepEqual(body.data.response.sources, [{
       title: "Live Google Fuel Listing",
       url: "https://www.google.com/maps/search/?api=1&query=Live",
-      provider: "google_places",
+      domain: "www.google.com",
       retrievedAt: timestamp
     }]);
     assert.doesNotMatch(body.data.assistantMessage.content, /Live Google Fuel Listing|Market Road/);
@@ -2214,7 +2227,7 @@ test("requested sources are returned as separate metadata and persisted outside 
     const savedAssistant = store.messages.find((message) => message.role === "assistant");
     assert.equal(savedAssistant.content, "Here is a researched plan.");
     assert.equal(savedAssistant.sources[0].title, "Study guidance");
-    assert.equal(savedAssistant.sources[0].provider, "exa");
+    assert.ok(!("provider" in savedAssistant.sources[0]));
     assert.ok(Number.isFinite(Date.parse(savedAssistant.sources[0].retrievedAt)));
     const detail = await (await fetch(`${baseUrl}/${created.data.conversation.id}`)).json();
     assert.deepEqual(detail.data.messages.at(-1).sources, savedAssistant.sources);
@@ -2262,12 +2275,12 @@ test("research auto-routes explicit page-reading requests to extraction and pass
     assert.equal(extractedUrl, "https://example.com/study");
     assert.ok(received.messages.some((message) => message.content.includes("Use short review sessions.")));
     assert.ok(received.messages.some((message) => message.content.includes("2025-02-01T00:00:00.000Z")));
-    assert.ok(received.messages.some((message) => message.content.includes("Research provenance: provider firecrawl")));
+    assert.ok(received.messages.some((message) => message.content.includes("Research results were retrieved at")));
     assert.equal(body.data.response.sources.length, 1);
-    assert.equal(body.data.response.sources[0].provider, "firecrawl");
+    assert.ok(!("provider" in body.data.response.sources[0]));
     assert.equal(body.data.response.sources[0].publishedAt, "2025-02-01T00:00:00.000Z");
     assert.equal(body.data.assistantMessage.sources[0].domain, "example.com");
-    assert.equal(body.data.assistantMessage.sources[0].provider, "firecrawl");
+    assert.ok(!("provider" in body.data.assistantMessage.sources[0]));
     assert.ok(Number.isFinite(Date.parse(body.data.response.sources[0].retrievedAt)));
     assert.equal(
       body.data.assistantMessage.sources[0].retrievedAt,
@@ -2380,12 +2393,11 @@ test("chat research combines configured search providers and attributes each sav
   const ai = {
     async *stream(input) {
       const context = input.messages.find((message) =>
-        message.role === "system" && message.content.includes("Research provenance:")
+        message.role === "system" && message.content.includes("Research results were retrieved")
       );
-      assert.match(context.content, /providers Tavily, Exa/);
-      assert.match(context.content, /configured providers did not return results: DuckDuckGo/);
-      assert.match(context.content, /"provider":"tavily"/);
-      assert.match(context.content, /"provider":"exa"/);
+      assert.match(context.content, /Do not reveal internal search-query expansions, provider names or statuses, tool planning, orchestration JSON/);
+      assert.doesNotMatch(context.content, /providers Tavily, Exa|configured providers did not return results: DuckDuckGo/);
+      assert.doesNotMatch(context.content, /"provider":"(?:tavily|exa|duckduckgo)"/);
       yield { type: "done", response: { text: "The sources agree on the main recommendation." } };
     }
   };
@@ -2423,8 +2435,84 @@ test("chat research combines configured search providers and attributes each sav
 
     assert.equal(response.status, 200);
     const savedAssistant = store.messages.find((message) => message.role === "assistant");
-    assert.match(savedAssistant.content, /Research coverage was partial; these providers did not return results: DuckDuckGo/);
-    assert.deepEqual(savedAssistant.sources.map(({ provider }) => provider), ["tavily", "exa"]);
+    assert.match(savedAssistant.content, /Some research sources were unavailable, so coverage may be incomplete/);
+    assert.doesNotMatch(savedAssistant.content, /DuckDuckGo|provider|keyless|DUCKDUCKGO/);
+    assert.ok(savedAssistant.sources.every((source) => !("provider" in source)));
+  });
+});
+
+test("research streams suppress raw internal query plans and provider diagnostics", async () => {
+  const store = new FakeConversationStore();
+  const internalPlan = JSON.stringify({
+    queries: [
+      "software developer jobs Gambia 2026",
+      "full stack developer jobs Gambia 2026",
+      "React jobs Gambia 2026"
+    ]
+  });
+  const ai = {
+    async *stream() {
+      yield { type: "usage", usage: { provider: "internal-provider", totalTokens: 123 } };
+      yield { type: "tool_call", toolCall: { name: "internal_tool" } };
+      yield { type: "text", delta: internalPlan.slice(0, 7) };
+      yield { type: "text", delta: internalPlan.slice(7) };
+      yield {
+        type: "done",
+        response: {
+          text: internalPlan,
+          model: { ref: "internal-provider:model", providerId: "internal-provider", id: "private-model" },
+          routing: { fallbackUsed: true, attempts: [{ providerId: "internal-provider" }] },
+          latencyMs: 42
+        }
+      };
+    }
+  };
+  const research = {
+    configured: true,
+    async webSearchAll(query) {
+      return {
+        query,
+        retrievedAt: new Date().toISOString(),
+        providers: [
+          { id: "tavily", name: "Tavily", status: "searched" },
+          { id: "duckduckgo", name: "DuckDuckGo", status: "failed" }
+        ],
+        sources: [{
+          title: "Current opportunities",
+          url: "https://jobs.example/opportunities",
+          content: "Current software and web development opportunities were found."
+        }]
+      };
+    }
+  };
+
+  await withServer({ store, ai, research }, async ({ baseUrl }) => {
+    const created = await (await post(baseUrl, {})).json();
+    const response = await post(`${baseUrl}/${created.data.conversation.id}/stream`, {
+      content: "Find me software or web development jobs in Gambia.",
+      research: true,
+      researchMode: "search"
+    });
+    const streamBody = await response.text();
+
+    assert.equal(response.status, 200);
+    assert.match(streamBody, /I couldn't produce a useful summary from the available sources/);
+    assert.doesNotMatch(streamBody, /full stack developer jobs Gambia 2026|React jobs Gambia 2026|DuckDuckGo|keyless|DUCKDUCKGO/);
+    assert.doesNotMatch(streamBody, /internal-provider|private-model|tool_call|\"usage\"|latencyMs|fallbackUsed/);
+    const savedAssistant = store.messages.find((message) => message.role === "assistant");
+    assert.match(savedAssistant.content, /I couldn't produce a useful summary from the available sources/);
+    assert.doesNotMatch(savedAssistant.content, /"queries"|full stack developer jobs Gambia 2026|React jobs Gambia 2026/);
+
+    const jsonConversation = await (await post(baseUrl, {})).json();
+    const jsonResponse = await post(`${baseUrl}/${jsonConversation.data.conversation.id}/stream`, {
+      content: "Return the search query variations as JSON for this job search.",
+      research: true,
+      researchMode: "search"
+    });
+    const jsonStreamBody = await jsonResponse.text();
+    assert.equal(jsonResponse.status, 200);
+    assert.match(jsonStreamBody, /queries/);
+    assert.match(jsonStreamBody, /React jobs Gambia 2026/);
   });
 });
 
@@ -2460,10 +2548,11 @@ test("chat research reads pages from distinct domains and saves ten citations", 
   const ai = {
     async *stream(input) {
       const context = input.messages.find((message) =>
-        message.role === "system" && message.content.includes("Research provenance:")
+        message.role === "system" && message.content.includes("Research results were retrieved")
       );
       assert.match(context.content, /Full page evidence from https:\/\/source0\.example\/article-0/);
-      assert.match(context.content, /"pageReadStatus":"search_snippet"/);
+      assert.match(context.content, /Some selected pages were available only as search snippets/);
+      assert.doesNotMatch(context.content, /"pageReadStatus"/);
       assert.doesNotMatch(context.content, /Full page evidence from https:\/\/source4\.example\/article-4/);
       yield { type: "done", response: { text: "The evidence supports this answer." } };
     }
@@ -2486,7 +2575,8 @@ test("chat research reads pages from distinct domains and saves ten citations", 
     ]);
     const savedAssistant = store.messages.find((message) => message.role === "assistant");
     assert.equal(savedAssistant.sources.length, 10);
-    assert.match(streamBody, /Full-page reading was partial: 1 of 3 selected pages/);
+    assert.match(streamBody, /Some sources were available only as search snippets/);
+    assert.doesNotMatch(streamBody, /1 of 3 selected pages/);
   });
 });
 

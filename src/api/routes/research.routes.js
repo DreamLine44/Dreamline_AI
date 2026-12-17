@@ -27,12 +27,20 @@ function canonicalResearchUrl(value) {
   }
 }
 
+function publicResearchSource(source) {
+  const { provider, ...publicSource } = source;
+  return publicSource;
+}
+
+function publicResearchSources(sources) {
+  return sources.map(publicResearchSource);
+}
+
 async function readPlaceResearchPages(service, sources, signal) {
   const selectedProvider = selectedWebsiteExtractionProvider(service);
   const pageReads = {
     attempted: 0,
-    succeeded: 0,
-    provider: selectedProvider?.name ?? null
+    succeeded: 0
   };
   if (!selectedProvider || typeof service.extractWebsite !== "function") return { sources, pageReads };
 
@@ -95,13 +103,13 @@ export function createResearchRouter({
   const extractionLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
     limit: 5,
-    message: "Website extraction is limited to 5 pages per hour to control provider usage.",
+    message: "Website reading is limited to 5 pages per hour. Please try again later.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
   const jobSearchLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
     limit: 3,
-    message: "Job search is limited to 3 searches per hour. Each search can use every configured web provider.",
+    message: "Job searches are limited to 3 per hour. Please try again later.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
   const placeResearchLimit = createRateLimiter({
@@ -117,17 +125,8 @@ export function createResearchRouter({
       success: true,
       data: {
         enabled: service?.configured === true,
-        provider: service?.providerName ?? null,
-        providers: service?.providerStatuses ?? [],
-        semanticSearchProvider: service?.semanticSearchProvider ?? null,
         websiteExtractionEnabled: service?.websiteExtractionConfigured === true,
-        websiteExtractionProvider: service?.websiteExtractionConfigured
-          ? service.websiteExtractionProvider?.id ?? null
-          : null,
-        websiteExtractionProviders: service?.websiteExtractionStatuses ?? [],
-        deepResearchEnabled: service?.deepResearchConfigured === true,
-        deepResearchProvider: service?.deepResearchProvider?.id ?? null,
-        deepResearchProviders: service?.deepResearchProviderStatuses ?? []
+        deepResearchEnabled: service?.deepResearchConfigured === true
       }
     });
   });
@@ -149,7 +148,7 @@ export function createResearchRouter({
 
     const service = resolveService(req);
     if (typeof service?.webSearchAll !== "function" || service.configured !== true) {
-      throw new AppError("Live place research is unavailable. Configure at least one web-search provider.", 503, "PLACE_RESEARCH_UNAVAILABLE");
+      throw new AppError("Live place research is currently unavailable.", 503, "PLACE_RESEARCH_UNAVAILABLE");
     }
     const scope = clientAbortScope(req, res);
     try {
@@ -159,7 +158,7 @@ export function createResearchRouter({
         ? await readPlaceResearchPages(service, result.sources, scope.signal)
         : {
             sources: result.sources,
-            pageReads: { attempted: 0, succeeded: 0, provider: null }
+            pageReads: { attempted: 0, succeeded: 0 }
           };
       if (scope.signal.aborted || res.destroyed) return;
       res.status(200).json({
@@ -168,9 +167,8 @@ export function createResearchRouter({
           query,
           searchedAt: new Date().toISOString(),
           partial: result.partial === true,
-          providers: result.providers,
           pageReads,
-          sources
+          sources: publicResearchSources(sources)
         }
       });
     } finally {
@@ -193,10 +191,12 @@ export function createResearchRouter({
 
       const service = resolveService(req);
       if (typeof service?.extractWebsite !== "function") {
-        throw new AppError("Website extraction is not configured.", 503, "WEBSITE_EXTRACTION_UNAVAILABLE");
+        throw new AppError("Page reading is currently unavailable.", 503, "WEBSITE_EXTRACTION_UNAVAILABLE");
       }
       const result = await service.extractWebsite(body.url, { signal: scope.signal });
-      if (!scope.signal.aborted && !res.destroyed) res.status(200).json({ success: true, data: result });
+      if (!scope.signal.aborted && !res.destroyed) {
+        res.status(200).json({ success: true, data: publicResearchSource(result) });
+      }
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
     } finally {
@@ -221,7 +221,7 @@ export function createResearchRouter({
     const service = resolveService(req);
     const providers = service?.providerStatuses?.filter((provider) => provider.configured === true) ?? [];
     if (typeof service?.webSearch !== "function" || !providers.length) {
-      throw new AppError("Live job search is unavailable. Configure at least one web search provider.", 503, "JOB_SEARCH_UNAVAILABLE");
+      throw new AppError("Live job search is currently unavailable.", 503, "JOB_SEARCH_UNAVAILABLE");
     }
 
     const scope = clientAbortScope(req, res);
@@ -253,13 +253,11 @@ export function createResearchRouter({
       if (scope.signal.aborted || res.destroyed) return;
       const successful = results.filter((result) => !result.errorCode);
       if (!successful.length) {
-        throw new AppError("Every configured web search provider failed. Check provider status or try again later.", 502, "JOB_SEARCH_PROVIDERS_FAILED", {
-          providers: results.map(({ provider, errorCode }) => ({ id: provider.id, name: provider.name, errorCode }))
-        });
+        throw new AppError("Live job search could not return results. Please try again later.", 502, "JOB_SEARCH_FAILED");
       }
 
       const selectedProvider = selectedWebsiteExtractionProvider(service);
-      const pageReads = { attempted: 0, succeeded: 0, provider: selectedProvider?.name ?? null };
+      const pageReads = { attempted: 0, succeeded: 0 };
       const extractedContent = new Map();
       if (selectedProvider && typeof service.extractWebsite === "function") {
         const uniqueSources = [];
@@ -328,13 +326,9 @@ export function createResearchRouter({
           location,
           searchedAt: new Date().toISOString(),
           pageReads,
-          opportunities,
-          providers: results.map(({ provider, sources, errorCode }) => ({
-            id: provider.id,
-            name: provider.name,
-            status: errorCode ? "failed" : "searched",
-            resultCount: sources.length,
-            ...(errorCode ? { errorCode } : {})
+          opportunities: opportunities.map((opportunity) => ({
+            ...opportunity,
+            source: publicResearchSource(opportunity.source)
           })),
           notice: "These are live search leads, not verified job offers. Up to three public source pages may be read to find more details. Confirm the location, recruiting status, application link, contact details, salary and deadline on the source page. A source date is not necessarily the job posting date; missing details were not inferred."
         }
@@ -386,12 +380,13 @@ export function createResearchRouter({
   router.post("/tasks", createLimit, asyncHandler(async (req, res) => {
     const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
     for (const key of Object.keys(body)) {
-      if (!["input", "model", "confirmHighCost"].includes(key)) {
+      if (!["input", "depth", "confirmHighCost"].includes(key)) {
         throw new AppError(`Unknown research task field: ${key}.`, 400, "INVALID_RESEARCH_INPUT");
       }
     }
     const input = typeof body.input === "string" ? body.input.trim() : "";
-    const model = body.model ?? "mini";
+    const depth = body.depth ?? "standard";
+    const model = depth === "advanced" ? "pro" : "mini";
     if (body.confirmHighCost !== undefined && typeof body.confirmHighCost !== "boolean") {
       throw new AppError("confirmHighCost must be true or false.", 400, "INVALID_RESEARCH_COST_CONFIRMATION");
     }
@@ -399,12 +394,12 @@ export function createResearchRouter({
     if (!input || input.length > 4000) {
       throw new AppError("Research input must be between 1 and 4000 characters.", 400, "INVALID_RESEARCH_INPUT");
     }
-    if (!["mini", "pro"].includes(model)) {
-      throw new AppError("Research model must be mini or pro.", 400, "INVALID_RESEARCH_MODEL");
+    if (!["standard", "advanced"].includes(depth)) {
+      throw new AppError("Research depth must be standard or advanced.", 400, "INVALID_RESEARCH_DEPTH");
     }
-    if (model === "pro" && body.confirmHighCost !== true) {
+    if (depth === "advanced" && body.confirmHighCost !== true) {
       throw new AppError(
-        "Tavily Research pro can use substantially more credits. Set confirmHighCost to true only after checking current provider costs.",
+        "Pro research may use substantially more resources. Confirm only after reviewing the possible cost.",
         400,
         "RESEARCH_COST_CONFIRMATION_REQUIRED"
       );
@@ -415,9 +410,9 @@ export function createResearchRouter({
 
     const store = resolveTaskStore(req);
     const service = resolveService(req);
-    if (!store) throw new AppError("Research task storage is not available.", 503, "RESEARCH_STORAGE_UNAVAILABLE");
+    if (!store) throw new AppError("Research is currently unavailable.", 503, "RESEARCH_STORAGE_UNAVAILABLE");
     if (!service?.deepResearchConfigured) {
-      throw new AppError("Deep Research is unavailable. Configure TAVILY_API_KEY for Tavily Deep Research or at least one live web-search provider.", 503, "DEEP_RESEARCH_UNAVAILABLE");
+      throw new AppError("Deep research is currently unavailable.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
 
     const existing = await store.findByIdempotencyKey({ userId: req.auth.userId, idempotencyKey });
@@ -497,7 +492,7 @@ export function createResearchRouter({
       return;
     }
     if (typeof service?.getDeepResearchTask !== "function") {
-      throw new AppError("Deep research status is not available. Check the configured research provider.", 503, "DEEP_RESEARCH_UNAVAILABLE");
+      throw new AppError("Deep research is currently unavailable.", 503, "DEEP_RESEARCH_UNAVAILABLE");
     }
 
     const result = await service.getDeepResearchTask(task.providerRequestId, { providerId: task.providerId });
@@ -536,14 +531,11 @@ function publicTask(task) {
   return {
     id: String(task._id),
     input: task.input,
-    model: task.model,
+    depth: task.model === "pro" ? "advanced" : "standard",
     status: task.status,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
-    ...(task.status === "completed" ? { report: task.report, sources: task.sources } : {}),
-    ...(task.providers?.length ? { providers: task.providers } : {}),
-    ...(task.usageCredits !== null && task.usageCredits !== undefined ? { usageCredits: task.usageCredits } : {}),
-    ...(task.status === "failed" ? { errorCode: task.errorCode || "RESEARCH_PROVIDER_FAILED" } : {})
+    ...(task.status === "completed" ? { report: task.report, sources: publicResearchSources(task.sources ?? []) } : {})
   };
 }
 
@@ -551,12 +543,10 @@ function publicTaskSummary(task) {
   return {
     id: String(task._id),
     input: task.input,
-    model: task.model,
+    depth: task.model === "pro" ? "advanced" : "standard",
     status: task.status,
     createdAt: task.createdAt,
-    updatedAt: task.updatedAt,
-    ...(task.providers?.length ? { providers: task.providers } : {}),
-    ...(task.usageCredits !== null && task.usageCredits !== undefined ? { usageCredits: task.usageCredits } : {})
+    updatedAt: task.updatedAt
   };
 }
 

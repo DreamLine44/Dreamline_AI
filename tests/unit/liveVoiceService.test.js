@@ -9,6 +9,7 @@ import { LiveVoiceService } from "../../src/voice/liveVoiceService.js";
 import { errorHandler } from "../../src/core/middleware/errorHandler.js";
 
 const CLIENT_ORIGIN = "http://localhost:5173";
+const SERVICE_TOKEN = "voice-service-token-that-is-at-least-32-characters";
 
 function waitForMessage(socket, predicate, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
@@ -48,24 +49,22 @@ function closeHttpServer(server) {
   });
 }
 
-test("live voice tickets authenticate one WebSocket session and relay audio and delegation results", async (t) => {
+test("live voice tickets authenticate one WebSocket session and relay Realtime audio and tool events", async (t) => {
   const providerHttp = createServer();
   const providerPort = await listen(providerHttp);
-  const providerWss = new WebSocketServer({ server: providerHttp, path: "/live/sessions" });
+  const providerWss = new WebSocketServer({ server: providerHttp, path: "/v1/realtime" });
   let providerSocket;
-  let startedSession;
-  let authorization;
+  let providerAuthorization;
+  const providerEvents = [];
   providerWss.on("connection", (socket, req) => {
     providerSocket = socket;
-    authorization = req.headers.authorization;
+    providerAuthorization = req.headers.authorization;
     socket.on("message", (data, isBinary) => {
       if (isBinary) return;
       const event = JSON.parse(data.toString());
-      if (event.type === "session.start") {
-        startedSession = event;
-        socket.send(JSON.stringify({ type: "session.started", session: { id: "session-test" } }));
-      }
+      providerEvents.push(event);
     });
+    socket.send(JSON.stringify({ type: "session.created", session: { id: "session-test" } }));
   });
 
   const appServer = createServer();
@@ -73,9 +72,9 @@ test("live voice tickets authenticate one WebSocket session and relay audio and 
     server: appServer,
     apiPrefix: "/api/v1",
     clientOrigins: [CLIENT_ORIGIN],
-    apiKey: "test-live-key",
+    serviceUrl: `ws://127.0.0.1:${providerPort}/v1/realtime`,
+    serviceToken: SERVICE_TOKEN,
     loadUser: async (id) => ({ id, status: "active" }),
-    upstreamUrl: `ws://127.0.0.1:${providerPort}/live/sessions`
   });
   t.after(async () => {
     service.close();
@@ -93,45 +92,40 @@ test("live voice tickets authenticate one WebSocket session and relay audio and 
     "dreamline.voice.v1",
     `ticket.${issued.ticket}`
   ], { origin: CLIENT_ORIGIN });
+  const createdPromise = waitForMessage(client, (event) => event.type === "session.created");
   await new Promise((resolve, reject) => {
     client.once("open", resolve);
     client.once("error", reject);
   });
   await waitForMessage(client, (event) => event.type === "app.ready");
-  assert.equal(authorization, "Bearer test-live-key");
-  assert.equal(startedSession.session.model, "gpt-live-1.1");
-  assert.match(startedSession.session.instructions, /Spanish/);
-  assert.equal(startedSession.session.delegation.type, "client");
+  assert.equal((await createdPromise).session.id, "session-test");
+  assert.equal(providerAuthorization, `Bearer ${SERVICE_TOKEN}`);
 
-  const providerEvents = [];
-  providerSocket.on("message", (data, isBinary) => {
-    if (!isBinary) providerEvents.push(JSON.parse(data.toString()));
-  });
-  const audioEventPromise = waitForMessage(providerSocket, (event) => event.type === "session.input_audio.append");
+  const updateEventPromise = waitForMessage(providerSocket, (event) => event.type === "session.update");
+  client.send(JSON.stringify({ type: "session.update", session: { instructions: "Use Spanish." } }));
+  await updateEventPromise;
+
+  const audioEventPromise = waitForMessage(providerSocket, (event) => event.type === "input_audio_buffer.append");
   client.send(Buffer.from([0, 0, 1, 0]), { binary: true });
   const audioEvent = await audioEventPromise;
   assert.equal(Buffer.from(audioEvent.audio, "base64").length, 4);
 
+  const toolEventPromise = waitForMessage(client, (event) => event.type === "response.function_call_arguments.done");
   providerSocket.send(JSON.stringify({
-    type: "session.delegation.created",
-    offset_ms: 1000,
-    delegation: { id: "delegation-test", target: "client" }
+    type: "response.function_call_arguments.done",
+    call_id: "call-test",
+    name: "dreamline_assistant",
+    arguments: "{\"query\":\"¿Qué dijiste?\"}"
   }));
-  await waitForMessage(client, (event) => event.type === "session.delegation.created");
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.ok(providerEvents.some((event) => event.type === "session.thinking.append" && event.delegation_id === "delegation-test"));
+  assert.equal((await toolEventPromise).call_id, "call-test");
 
+  const outputEventPromise = waitForMessage(providerSocket, (event) => event.type === "conversation.item.create");
   client.send(JSON.stringify({
-    type: "session.commentary.append",
-    delegation_id: "delegation-test",
-    content: "La respuesta está lista."
+    type: "conversation.item.create",
+    item: { type: "function_call_output", call_id: "call-test", output: "La respuesta está lista." }
   }));
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.ok(providerEvents.some((event) =>
-    event.type === "session.commentary.append" &&
-    event.delegation_id === "delegation-test" &&
-    event.content === "La respuesta está lista."
-  ));
+  assert.equal((await outputEventPromise).item.output, "La respuesta está lista.");
+  assert.ok(providerEvents.some((event) => event.type === "session.update"));
 });
 
 test("live voice upgrade rejects an untrusted origin and expired or reused tickets", async (t) => {
@@ -140,9 +134,8 @@ test("live voice upgrade rejects an untrusted origin and expired or reused ticke
     server,
     apiPrefix: "/api/v1",
     clientOrigins: [CLIENT_ORIGIN],
-    apiKey: "test-live-key",
+    serviceUrl: "ws://127.0.0.1:1/v1/realtime",
     loadUser: async (id) => ({ id, status: "active" }),
-    upstreamUrl: "ws://127.0.0.1:1/live/sessions"
   });
   const port = await listen(server);
   t.after(async () => {
@@ -167,16 +160,53 @@ test("live voice upgrade rejects an untrusted origin and expired or reused ticke
   assert.equal(service.tickets.has(expired.ticket), false);
 });
 
-test("voice status and session ticket endpoints expose configuration without exposing credentials", async () => {
+test("live voice health reports configured local pipeline capabilities", async (t) => {
+  const server = createServer();
+  const service = new LiveVoiceService({
+    server,
+    serviceUrl: "ws://127.0.0.1:8765/v1/realtime",
+    serviceToken: SERVICE_TOKEN,
+    loadUser: async (id) => ({ id, status: "active" }),
+    fetchImpl: async (url, options) => {
+      assert.equal(url.toString(), "http://127.0.0.1:8765/v1/realtime/capabilities");
+      assert.equal(options.headers.authorization, `Bearer ${SERVICE_TOKEN}`);
+      return {
+        ok: true,
+        json: async () => ({
+          pipelines: [{
+            conversation: {
+              selectable_languages: [{ code: "en" }, { code: "es" }]
+            }
+          }]
+        })
+      };
+    }
+  });
+  await listen(server);
+  t.after(async () => {
+    service.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  assert.deepEqual(await service.health(), {
+    configured: true,
+    available: true,
+    pipelines: 1,
+    languages: ["en", "es"]
+  });
+});
+
+test("voice diagnostics are admin-only and session errors do not expose configuration details", async () => {
   const app = express();
   app.use(express.json());
   app.use("/api/v1/voice", createVoiceRouter({
     authenticate(req, res, next) {
-      req.auth = { userId: "user-test" };
+      req.auth = { userId: "user-test", role: req.headers["x-test-role"] ?? "user" };
       next();
     },
     resolveService: () => ({
       configured: true,
+      health: async () => ({ configured: true, available: true, pipelines: 1, languages: ["en"] }),
       issueTicket: (userId, language) => ({ ticket: "one-time-ticket", expiresInSeconds: 30, userId, language })
     })
   }));
@@ -185,10 +215,14 @@ test("voice status and session ticket endpoints expose configuration without exp
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1/voice`;
   try {
     const statusResponse = await fetch(`${baseUrl}/status`, { headers: { connection: "close" } });
-    const status = await statusResponse.json();
-    assert.equal(statusResponse.status, 200);
-    assert.deepEqual(status.data, { enabled: true });
-    assert.equal(JSON.stringify(status).includes("test-live-key"), false);
+    assert.equal(statusResponse.status, 404);
+
+    const adminStatusResponse = await fetch(`${baseUrl}/status`, {
+      headers: { connection: "close", "x-test-role": "admin" }
+    });
+    const status = await adminStatusResponse.json();
+    assert.equal(adminStatusResponse.status, 200);
+    assert.deepEqual(status.data, { configured: true, available: true, pipelines: 1, languages: ["en"] });
 
     const sessionResponse = await fetch(`${baseUrl}/session`, {
       method: "POST",
@@ -221,6 +255,8 @@ test("voice status and session ticket endpoints expose configuration without exp
     const unavailable = await response.json();
     assert.equal(response.status, 503);
     assert.equal(unavailable.error.code, "LIVE_VOICE_UNAVAILABLE");
+    assert.equal(unavailable.error.message, "Live voice is currently unavailable.");
+    assert.doesNotMatch(JSON.stringify(unavailable), /LIVE_VOICE_SERVICE_URL/);
   } finally {
     await closeHttpServer(disabledServer);
   }

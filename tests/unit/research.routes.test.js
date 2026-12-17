@@ -91,7 +91,7 @@ const post = (url, body, idempotencyKey = "request-key-0001") => fetch(url, {
   body: JSON.stringify(body)
 });
 
-test("research status reports each configured provider and the semantic provider", async () => {
+test("research status exposes only feature availability", async () => {
   const service = {
     configured: true,
     providerName: "Tavily Search",
@@ -120,20 +120,13 @@ test("research status reports each configured provider and the semantic provider
     assert.equal(response.status, 200);
     assert.deepEqual((await response.json()).data, {
       enabled: true,
-      provider: "Tavily Search",
-      providers: service.providerStatuses,
-      semanticSearchProvider: "exa",
       websiteExtractionEnabled: true,
-      websiteExtractionProvider: "firecrawl",
-      websiteExtractionProviders: service.websiteExtractionStatuses,
-      deepResearchEnabled: true,
-      deepResearchProvider: "tavily",
-      deepResearchProviders: service.deepResearchProviderStatuses
+      deepResearchEnabled: true
     });
   });
 });
 
-test("website extraction is authenticated, bounded to URL input, and returns provider content", async () => {
+test("website extraction is authenticated, bounded to URL input, and hides provider details", async () => {
   let receivedUrl;
   let receivedSignal;
   const service = {
@@ -158,7 +151,8 @@ test("website extraction is authenticated, bounded to URL input, and returns pro
     assert.equal(receivedUrl, "https://example.com/article");
     assert.ok(receivedSignal instanceof AbortSignal);
     assert.equal(receivedSignal.aborted, false);
-    assert.equal((await response.json()).data.provider, "firecrawl");
+    const data = (await response.json()).data;
+    assert.equal("provider" in data, false);
 
     const unknownField = await post(`${baseUrl}/extract`, { url: "https://example.com", html: true });
     assert.equal(unknownField.status, 400);
@@ -170,7 +164,7 @@ test("website extraction is authenticated, bounded to URL input, and returns pro
   });
 });
 
-test("live place research queries all configured search providers and returns attributed source snippets", async () => {
+test("live place research returns source snippets without provider diagnostics", async () => {
   const service = {
     configured: true,
     async webSearchAll(query, { signal }) {
@@ -198,12 +192,9 @@ test("live place research queries all configured search providers and returns at
     const data = (await response.json()).data;
     assert.equal(data.query, "pharmacies near Kotu");
     assert.equal(data.partial, true);
-    assert.deepEqual(data.providers.map(({ id, status }) => [id, status]), [
-      ["exa", "searched"],
-      ["duckduckgo", "failed"]
-    ]);
-    assert.deepEqual(data.pageReads, { attempted: 0, succeeded: 0, provider: null });
-    assert.equal(data.sources[0].provider, "exa");
+    assert.equal("providers" in data, false);
+    assert.deepEqual(data.pageReads, { attempted: 0, succeeded: 0 });
+    assert.equal("provider" in data.sources[0], false);
     assert.match(data.sources[0].content, /near Kotu/);
     assert.ok(Number.isFinite(Date.parse(data.searchedAt)));
   });
@@ -253,7 +244,8 @@ test("live place research reads search-result pages with the configured extracti
     const response = await post(`${baseUrl}/places`, { query: "new clinics near Kotu", readPages: true });
     assert.equal(response.status, 200);
     const data = (await response.json()).data;
-    assert.deepEqual(data.pageReads, { attempted: 2, succeeded: 1, provider: "Firecrawl" });
+    assert.deepEqual(data.pageReads, { attempted: 2, succeeded: 1 });
+    assert.equal("provider" in data.sources[0], false);
     assert.equal(data.sources[0].pageRead, true);
     assert.equal(data.sources[0].title, "New clinic, officially listed");
     assert.match(data.sources[0].content, /current address/);
@@ -318,10 +310,8 @@ test("job search fans out to configured providers and returns partial results wi
     assert.equal(data.opportunities.length, 1);
     assert.equal(data.opportunities[0].recruitingStatus, "open_claimed");
     assert.equal(data.opportunities[0].contacts.emails[0], "jobs@example.com");
-    assert.deepEqual(data.providers.map(({ id, status }) => [id, status]), [
-      ["tavily", "searched"],
-      ["exa", "failed"]
-    ]);
+    assert.equal("providers" in data, false);
+    assert.equal("provider" in data.opportunities[0].source, false);
     assert.match(data.notice, /not verified job offers/);
   });
 });
@@ -362,7 +352,7 @@ test("job search reads a bounded number of public pages for deeper contact and d
     assert.equal(reads[0].options.providerId, "firecrawl");
     assert.equal(data.pageReads.attempted, 3);
     assert.equal(data.pageReads.succeeded, 3);
-    assert.equal(data.pageReads.provider, "Firecrawl");
+    assert.equal("provider" in data.pageReads, false);
     assert.equal(data.opportunities[0].source.pageRead, true);
     assert.equal(data.opportunities[0].deadline, "30 July 2099");
     assert.deepEqual(data.opportunities[0].contacts.emails, ["hiring@example.com"]);
@@ -395,7 +385,9 @@ test("job search fails explicitly when every configured provider fails", async (
   await withServer({ service }, async ({ baseUrl }) => {
     const response = await post(`${baseUrl}/jobs`, { role: "nurse", location: "The Gambia" });
     assert.equal(response.status, 502);
-    assert.equal((await response.json()).error.code, "JOB_SEARCH_PROVIDERS_FAILED");
+    const body = await response.json();
+    assert.equal(body.error.code, "JOB_SEARCH_FAILED");
+    assert.equal(body.error.message, "Live job search could not return results. Please try again later.");
   });
 });
 
@@ -424,10 +416,8 @@ test("research task route creates an idempotent task and returns the completed r
         sources: [{
           title: "Source",
           url: "https://example.com/report",
-          domain: "example.com",
-          provider: "tavily"
-        }],
-        usageCredits: 9
+          domain: "example.com"
+        }]
       };
     }
   };
@@ -437,7 +427,7 @@ test("research task route creates an idempotent task and returns the completed r
     assert.equal(first.status, 202);
     const created = (await first.json()).data;
     assert.equal(created.status, "pending");
-    assert.equal(created.model, "mini");
+    assert.equal(created.depth, "standard");
     assert.equal(createCount, 1);
 
     const duplicate = await post(`${baseUrl}/tasks`, { input: "compare two options" });
@@ -454,7 +444,7 @@ test("research task route creates an idempotent task and returns the completed r
     assert.deepEqual((await completed.json()).data, {
       id: created.id,
       input: "compare two options",
-      model: "mini",
+      depth: "standard",
       status: "completed",
       createdAt: created.createdAt,
       updatedAt: (await store.findOwned({ userId: "user-1", taskId: created.id })).updatedAt.toISOString(),
@@ -462,15 +452,13 @@ test("research task route creates an idempotent task and returns the completed r
       sources: [{
         title: "Source",
         url: "https://example.com/report",
-        domain: "example.com",
-        provider: "tavily"
-      }],
-      usageCredits: 9
+        domain: "example.com"
+      }]
     });
   });
 });
 
-test("search-only Deep Research stores the labeled report and provider/source attribution", async () => {
+test("search-only Deep Research returns the report and sources without provider diagnostics", async () => {
   const store = new FakeResearchTaskStore();
   const service = {
     deepResearchConfigured: true,
@@ -503,13 +491,9 @@ test("search-only Deep Research stores the labeled report and provider/source at
     assert.deepEqual(task.sources, [{
       title: "Current source",
       url: "https://example.com/place",
-      domain: "example.com",
-      provider: "exa"
+      domain: "example.com"
     }]);
-    assert.deepEqual(task.providers.map(({ id, status, errorCode }) => [id, status, errorCode]), [
-      ["exa", "searched", undefined],
-      ["duckduckgo", "failed", "DUCKDUCKGO_UNAVAILABLE"]
-    ]);
+    assert.equal("providers" in task, false);
     assert.equal(JSON.stringify(task.sources).includes("Transient snippet content"), false);
   });
 });
@@ -538,7 +522,7 @@ test("starting deep research without configured providers explains the server se
     assert.equal(response.status, 503);
     const body = await response.json();
     assert.equal(body.error.code, "DEEP_RESEARCH_UNAVAILABLE");
-    assert.match(body.error.message, /TAVILY_API_KEY for Tavily Deep Research or at least one live web-search provider/);
+    assert.equal(body.error.message, "Deep research is currently unavailable.");
   });
 });
 
@@ -570,7 +554,7 @@ test("research archive lists only the owner's task summaries with bounded cursor
     assert.equal(secondPage.status, 200);
     const secondData = (await secondPage.json()).data;
     assert.deepEqual(secondData.tasks.map((task) => task.input), ["first research"]);
-    assert.equal(secondData.tasks[0].usageCredits, 7);
+    assert.equal("usageCredits" in secondData.tasks[0], false);
     assert.equal(secondData.nextBefore, null);
     assert.equal(JSON.stringify([firstData, secondData]).includes("private research"), false);
   });
@@ -607,13 +591,13 @@ test("research tasks reject idempotency-key reuse with different input and malfo
     assert.equal(noKey.status, 400);
     assert.equal((await noKey.json()).error.code, "INVALID_IDEMPOTENCY_KEY");
 
-    const invalidModel = await post(`${baseUrl}/tasks`, { input: "valid", model: "automatic" }, "request-key-0002");
-    assert.equal(invalidModel.status, 400);
-    assert.equal((await invalidModel.json()).error.code, "INVALID_RESEARCH_MODEL");
+    const invalidDepth = await post(`${baseUrl}/tasks`, { input: "valid", depth: "automatic" }, "request-key-0002");
+    assert.equal(invalidDepth.status, 400);
+    assert.equal((await invalidDepth.json()).error.code, "INVALID_RESEARCH_DEPTH");
   });
 });
 
-test("an explicitly selected Tavily Pro research task requires high-cost confirmation", async () => {
+test("advanced research requires high-cost confirmation", async () => {
   const store = new FakeResearchTaskStore();
   let selectedModel;
   const service = {
@@ -625,14 +609,14 @@ test("an explicitly selected Tavily Pro research task requires high-cost confirm
   };
 
   await withServer({ store, service }, async ({ baseUrl }) => {
-    const unconfirmed = await post(`${baseUrl}/tasks`, { input: "compare options", model: "pro" }, "request-key-pro-01");
+    const unconfirmed = await post(`${baseUrl}/tasks`, { input: "compare options", depth: "advanced" }, "request-key-pro-01");
     assert.equal(unconfirmed.status, 400);
     assert.equal((await unconfirmed.json()).error.code, "RESEARCH_COST_CONFIRMATION_REQUIRED");
     assert.equal(store.tasks.length, 0);
 
     const malformedConfirmation = await post(
       `${baseUrl}/tasks`,
-      { input: "compare options", model: "pro", confirmHighCost: "true" },
+      { input: "compare options", depth: "advanced", confirmHighCost: "true" },
       "request-key-pro-02"
     );
     assert.equal(malformedConfirmation.status, 400);
@@ -640,7 +624,7 @@ test("an explicitly selected Tavily Pro research task requires high-cost confirm
 
     const confirmed = await post(
       `${baseUrl}/tasks`,
-      { input: "compare options", model: "pro", confirmHighCost: true },
+      { input: "compare options", depth: "advanced", confirmHighCost: true },
       "request-key-pro-03"
     );
     assert.equal(confirmed.status, 202);
@@ -648,7 +632,7 @@ test("an explicitly selected Tavily Pro research task requires high-cost confirm
   });
 });
 
-test("research task status is owner-scoped and failed provider tasks expose safe error codes", async () => {
+test("research task status is owner-scoped and hides provider error codes", async () => {
   const store = new FakeResearchTaskStore();
   const service = {
     configured: true,
@@ -670,11 +654,10 @@ test("research task status is owner-scoped and failed provider tasks expose safe
     assert.deepEqual((await failed.json()).data, {
       id: taskId,
       input: "research",
-      model: "mini",
+      depth: "standard",
       status: "failed",
       createdAt: created.data.createdAt,
-      updatedAt: (await store.findOwned({ userId: "user-1", taskId })).updatedAt.toISOString(),
-      errorCode: "RESEARCH_PROVIDER_FAILED"
+      updatedAt: (await store.findOwned({ userId: "user-1", taskId })).updatedAt.toISOString()
     });
   });
 });

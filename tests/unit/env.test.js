@@ -37,6 +37,28 @@ test("a valid production configuration loads", () => {
   assert.equal(JSON.parse(result.out).tavilyApiKey, "");
 });
 
+test("self-hosted live voice URL is optional and rejects non-WebSocket or credential-bearing URLs", () => {
+  const defaults = JSON.parse(loadEnv({}).out);
+  assert.equal(defaults.liveVoiceServiceUrl, "");
+  const serviceToken = "voice-service-token-that-is-at-least-32-characters";
+  const configured = loadEnv({
+    LIVE_VOICE_SERVICE_URL: "wss://voice.example.com/v1/realtime",
+    LIVE_VOICE_SERVICE_TOKEN: serviceToken
+  });
+  assert.equal(configured.ok, true, configured.err);
+  assert.equal(JSON.parse(configured.out).liveVoiceServiceUrl, "wss://voice.example.com/v1/realtime");
+  assert.equal(JSON.parse(configured.out).liveVoiceServiceToken, serviceToken);
+  assert.match(loadEnv({ LIVE_VOICE_SERVICE_URL: "wss://voice.example.com/v1/realtime" }).err, /TOKEN is required/);
+  assert.match(loadEnv({
+    LIVE_VOICE_SERVICE_URL: "wss://voice.example.com/v1/realtime",
+    LIVE_VOICE_SERVICE_TOKEN: "short"
+  }).err, /at least 32 characters/);
+  assert.match(loadEnv({ LIVE_VOICE_SERVICE_URL: "https://voice.example.com/v1/realtime" }).err, /ws:\/\/ or wss:\/\//);
+  assert.match(loadEnv({ LIVE_VOICE_SERVICE_URL: "ws://user:pass@voice.example.com/v1/realtime" }).err, /without credentials/);
+  assert.match(loadEnv({ ...prod, LIVE_VOICE_SERVICE_URL: "ws://voice.example.com/v1/realtime" }).err, /must use wss:\/\/ for remote production/);
+  assert.equal(loadEnv({ ...prod, LIVE_VOICE_SERVICE_URL: "ws://127.0.0.1:8765/v1/realtime" }).ok, true);
+});
+
 test("Tavily Search key is optional and loaded from the server environment", () => {
   const result = loadEnv({ TAVILY_API_KEY: "tavily-test-key" });
   assert.equal(result.ok, true, result.err);

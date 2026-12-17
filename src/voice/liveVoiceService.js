@@ -1,18 +1,22 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 
 const CLIENT_PROTOCOL = "dreamline.voice.v1";
-const UPSTREAM_URL = "wss://api.openai.com/v1/live/sessions";
+const DEFAULT_SERVICE_URL = "ws://127.0.0.1:8765/v1/realtime";
 const TICKET_TTL_MS = 30_000;
 const MAX_AUDIO_FRAME_BYTES = 16 * 1024;
-const MAX_CONTROL_FRAME_BYTES = 8 * 1024;
+const MAX_CONTROL_FRAME_BYTES = 16 * 1024;
 const MAX_SOCKET_BUFFERED_BYTES = 1024 * 1024;
-const MAX_DELEGATIONS = 100;
-const MAX_COMMENTARY_LENGTH = 2_000;
 const SESSION_MAX_AGE_MS = 30 * 60 * 1000;
 const SESSION_START_TIMEOUT_MS = 20_000;
-
-const SESSION_INSTRUCTIONS = `You are the real-time voice interface for DreamLine, not the answer engine. Speak naturally and briefly. For every user statement or request that contains personal information, asks a question, seeks advice, or requests an action, create a client delegation so DreamLine's authenticated conversation assistant can answer using the user's saved conversation and memory. Do not invent personal facts or answer those requests yourself. Only handle a greeting or ask one short clarification when the user's intent is genuinely unclear. Wait for DreamLine's delegated result and communicate it accurately. If the user interrupts or corrects something, prioritize the latest statement.`;
+const ALLOWED_CLIENT_EVENTS = new Set([
+  "session.update",
+  "conversation.item.create",
+  "conversation.item.retrieve",
+  "conversation.item.truncate",
+  "response.create",
+  "response.cancel"
+]);
 
 function safeClose(socket, statusCode, reason) {
   if (!socket) return;
@@ -47,26 +51,35 @@ function validLanguage(language) {
   return language === "es-ES" ? "es-ES" : "en-US";
 }
 
+function capabilitiesUrl(serviceUrl) {
+  const url = new URL(serviceUrl);
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/capabilities`;
+  return url;
+}
+
 export class LiveVoiceService {
   constructor({
     server,
     apiPrefix = "/api/v1",
     clientOrigins = [],
-    apiKey = "",
+    serviceUrl = DEFAULT_SERVICE_URL,
+    serviceToken = "",
     loadUser,
     logger = console,
-    upstreamUrl = UPSTREAM_URL,
     WebSocketImpl = WebSocket,
-    WebSocketServerImpl = WebSocketServer
+    WebSocketServerImpl = WebSocketServer,
+    fetchImpl = globalThis.fetch
   }) {
     if (!server || typeof loadUser !== "function") {
       throw new TypeError("LiveVoiceService requires an HTTP server and a user loader.");
     }
-    this.apiKey = apiKey;
+    this.serviceUrl = serviceUrl;
+    this.serviceToken = serviceToken;
     this.loadUser = loadUser;
     this.logger = logger;
-    this.upstreamUrl = upstreamUrl;
     this.WebSocketImpl = WebSocketImpl;
+    this.fetchImpl = fetchImpl;
     this.tickets = new Map();
     this.activeUsers = new Map();
     this.allowedOrigins = new Set([
@@ -100,7 +113,39 @@ export class LiveVoiceService {
   }
 
   get configured() {
-    return Boolean(this.apiKey);
+    return typeof this.serviceUrl === "string" && this.serviceUrl.length > 0;
+  }
+
+  async health() {
+    if (!this.configured || typeof this.fetchImpl !== "function") {
+      return { configured: this.configured, available: false };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2_500);
+    try {
+      const headers = this.serviceToken ? { authorization: `Bearer ${this.serviceToken}` } : undefined;
+      const response = await this.fetchImpl(capabilitiesUrl(this.serviceUrl), { signal: controller.signal, headers });
+      if (!response.ok) return { configured: true, available: false };
+      const body = await response.json();
+      const pipelines = Array.isArray(body?.pipelines) ? body.pipelines : null;
+      if (!pipelines || pipelines.length === 0) return { configured: true, available: false };
+      return {
+        configured: true,
+        available: true,
+        pipelines: pipelines.length,
+        languages: [...new Set(pipelines.flatMap((pipeline) =>
+          Array.isArray(pipeline?.conversation?.selectable_languages)
+            ? pipeline.conversation.selectable_languages
+              .map((language) => language?.code)
+              .filter((language) => typeof language === "string")
+            : []
+        ))]
+      };
+    } catch {
+      return { configured: true, available: false };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   issueTicket(userId, language = "en-US") {
@@ -180,15 +225,15 @@ export class LiveVoiceService {
       sessionTimer: null,
       startTimer: null,
       clientAlive: true,
-      started: false,
-      delegations: new Set()
+      ready: false
     };
     this.activeUsers.set(userId, active);
-    const upstream = new this.WebSocketImpl(this.upstreamUrl, {
-      headers: { Authorization: `Bearer ${this.apiKey}` },
+    const upstreamOptions = {
       perMessageDeflate: false,
       maxPayload: 2 * 1024 * 1024
-    });
+    };
+    if (this.serviceToken) upstreamOptions.headers = { authorization: `Bearer ${this.serviceToken}` };
+    const upstream = new this.WebSocketImpl(this.serviceUrl, upstreamOptions);
     active.upstream = upstream;
 
     const sendClient = (event) => {
@@ -216,8 +261,8 @@ export class LiveVoiceService {
         upstream.send(JSON.stringify(event));
         return true;
       } catch (error) {
-        this.logger.warn("Live voice provider send failed", { error: error?.message });
-        safeClose(client, 1011, "Live provider connection failed");
+        this.logger.warn("Live voice service send failed", { error: error?.message });
+        safeClose(client, 1011, "Live voice service connection failed");
         return false;
       }
     };
@@ -243,12 +288,20 @@ export class LiveVoiceService {
       }
     }, 25_000);
     active.startTimer = setTimeout(() => {
-      sendClient({ type: "app.error", code: "LIVE_START_TIMEOUT", message: "The live voice service took too long to start. Please end the call and try again." });
+      sendClient({
+        type: "app.error",
+        code: "LIVE_START_TIMEOUT",
+        message: "The local voice service took too long to start. Check its model status and try again."
+      });
       safeClose(client, 1011, "Live session startup timed out");
       safeClose(upstream, 1000, "Live session startup timed out");
     }, SESSION_START_TIMEOUT_MS);
     active.sessionTimer = setTimeout(() => {
-      sendClient({ type: "app.error", code: "LIVE_SESSION_LIMIT", message: "This voice session reached its 30-minute limit. Start a new session to continue." });
+      sendClient({
+        type: "app.error",
+        code: "LIVE_SESSION_LIMIT",
+        message: "This voice session reached its 30-minute limit. Start a new session to continue."
+      });
       safeClose(client, 1000, "Session duration limit reached");
       safeClose(upstream, 1000, "Session duration limit reached");
     }, SESSION_MAX_AGE_MS);
@@ -256,88 +309,61 @@ export class LiveVoiceService {
     active.sessionTimer.unref?.();
 
     upstream.on("open", () => {
-      sendProvider({
-        type: "session.start",
-        event_id: randomUUID(),
-        session: {
-          model: "gpt-live-1.1",
-          instructions: `${SESSION_INSTRUCTIONS} Speak in ${language === "es-ES" ? "Spanish" : "English"} unless the user clearly speaks another language.`,
-          store: false,
-          audio: {
-            format: { type: "audio/pcm", rate: 24_000 },
-            output: { voice: "marin" }
-          },
-          delegation: { type: "client", acknowledgement_delay_ms: 700 }
-        }
-      });
+      active.ready = true;
+      clearTimeout(active.startTimer);
+      sendClient({ type: "app.ready", language });
     });
 
     upstream.on("message", (data, isBinary) => {
       if (isBinary) {
-        safeClose(client, 1011, "Unsupported provider audio frame");
+        safeClose(client, 1011, "Unsupported voice service audio frame");
         return;
       }
       let event;
       try {
         event = JSON.parse(data.toString("utf8"));
       } catch {
-        sendClient({ type: "app.error", code: "LIVE_INVALID_PROVIDER_EVENT", message: "The live voice service returned an invalid event." });
-        safeClose(client, 1011, "Invalid provider response");
-        return;
-      }
-      if (event?.type === "session.started") {
-        active.started = true;
-        clearTimeout(active.startTimer);
-        sendClient({ type: "app.ready", sessionId: event.session?.id ?? null });
-      } else if (event?.type === "session.delegation.created") {
-        const id = event.delegation?.id;
-        if (event.delegation?.target === "client" && typeof id === "string" && active.delegations.size < MAX_DELEGATIONS) {
-          active.delegations.add(id);
-          sendProvider({
-            type: "session.thinking.append",
-            event_id: randomUUID(),
-            delegation_id: id,
-            content: ""
-          });
-        }
-      } else if (event?.type === "session.closed") {
-        sendClient(event);
-        safeClose(client, 1000, "Live session closed");
-        return;
-      } else if (event?.type === "error") {
         sendClient({
           type: "app.error",
-          code: "LIVE_PROVIDER_ERROR",
-          message: "The live voice service could not complete this request. End the call and try again."
+          code: "LIVE_INVALID_SERVICE_EVENT",
+          message: "The local voice service returned an invalid event."
         });
+        safeClose(client, 1011, "Invalid voice service response");
         return;
+      }
+      if (event?.type === "session.created") active.ready = true;
+      if (event?.type === "error") {
+        this.logger.warn("Local live voice request failed", { errorType: event.error?.type });
       }
       sendClient(event);
     });
 
     upstream.on("error", (error) => {
-      this.logger.warn("Live voice provider connection failed", { error: error?.message });
+      this.logger.warn("Local live voice service connection failed", { error: error?.message });
       sendClient({
         type: "app.error",
-        code: "LIVE_PROVIDER_CONNECTION_FAILED",
-        message: "Could not connect to the live voice service. Check the server's OpenAI Live configuration and try again."
+        code: "LIVE_SERVICE_CONNECTION_FAILED",
+        message: "Could not connect to the configured voice service. Check its URL and health."
       });
-      safeClose(client, 1011, "Live provider connection failed");
+      safeClose(client, 1011, "Live voice service connection failed");
     });
 
     upstream.on("close", () => {
       clearSession();
-      safeClose(client, 1000, "Live provider disconnected");
+      safeClose(client, 1000, "Live voice service disconnected");
     });
 
     client.on("message", (data, isBinary) => {
       if (isBinary) {
-        if (!active.started || data.length < 2 || data.length > MAX_AUDIO_FRAME_BYTES || data.length % 2 !== 0) {
+        if (!active.ready || data.length < 2 || data.length > MAX_AUDIO_FRAME_BYTES || data.length % 2 !== 0) {
           safeClose(client, 1009, "Invalid audio frame");
           safeClose(upstream, 1000, "Invalid client audio");
           return;
         }
-        sendProvider({ type: "session.input_audio.append", audio: data.toString("base64") });
+        sendProvider({
+          type: "input_audio_buffer.append",
+          audio: data.toString("base64")
+        });
         return;
       }
       if (data.length > MAX_CONTROL_FRAME_BYTES) {
@@ -352,33 +378,15 @@ export class LiveVoiceService {
         return;
       }
       if (event?.type === "session.close") {
-        sendProvider({ type: "session.close" });
+        safeClose(client, 1000, "Voice session ended");
+        safeClose(upstream, 1000, "Voice session ended");
         return;
       }
-      if (event?.type === "session.input_audio.mute" || event?.type === "session.input_audio.unmute") {
-        if (active.started) sendProvider({ type: event.type, event_id: randomUUID() });
+      if (!active.ready || typeof event?.type !== "string" || !ALLOWED_CLIENT_EVENTS.has(event.type)) {
+        sendClient({ type: "app.error", code: "INVALID_CLIENT_EVENT", message: "The voice client sent an unsupported event." });
         return;
       }
-      if (event?.type === "session.commentary.append") {
-        const delegationId = event.delegation_id;
-        const content = typeof event.content === "string" ? event.content.trim() : "";
-        if (
-          !active.started ||
-          typeof delegationId !== "string" ||
-          !active.delegations.has(delegationId) ||
-          !content ||
-          content.length > MAX_COMMENTARY_LENGTH
-        ) {
-          sendClient({ type: "app.error", code: "INVALID_DELEGATION_RESULT", message: "The voice response could not be returned to the live session." });
-          return;
-        }
-        if (sendProvider({
-          type: "session.commentary.append",
-          event_id: randomUUID(),
-          delegation_id: delegationId,
-          content
-        })) active.delegations.delete(delegationId);
-      }
+      sendProvider(event);
     });
 
     client.on("pong", () => { active.clientAlive = true; });

@@ -1,0 +1,5 @@
+{$VOICE_DOMAIN} {
+	@unauthorized not header Authorization "Bearer {$LIVE_VOICE_SERVICE_TOKEN}"
+	respond @unauthorized "Unauthorized" 401
+	reverse_proxy 127.0.0.1:8765
+}

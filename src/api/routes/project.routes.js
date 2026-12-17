@@ -43,7 +43,7 @@ export function createProjectRouter({ authenticate = requireAuth, resolveService
   const auditLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
     limit: 5,
-    message: "Project audits are limited to five per hour to control provider cost.",
+    message: "Project audits are limited to five per hour. Please try again later.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
 
@@ -51,7 +51,7 @@ export function createProjectRouter({ authenticate = requireAuth, resolveService
     const scope = clientAbortScope(req, res);
     try {
       if (req.body?.confirmProviderProcessing !== "true") {
-        throw new AppError("Confirm that eligible source files may be sent to the configured AI provider.", 400, "PROJECT_PROVIDER_CONSENT_REQUIRED");
+        throw new AppError("Confirm that eligible source files may be sent for AI analysis.", 400, "PROJECT_PROVIDER_CONSENT_REQUIRED");
       }
       if (!req.file || !Buffer.isBuffer(req.file.buffer)) {
         throw new AppError("Choose one ZIP archive or source file to audit.", 400, "PROJECT_FILE_REQUIRED");

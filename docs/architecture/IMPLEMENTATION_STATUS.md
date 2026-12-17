@@ -177,19 +177,16 @@ _Implementation notes reconciled during the provider-wiring audit._
   billable provider calls. Configured production nearby requests use provider HTTP APIs directly.
   Provider quotas, key permissions, data coverage, and billing controls are not verified against the
   user's accounts.
-- **Browser and voice**: browser speech recognition supports English/Spanish dictation,
-  transcript review, and explicitly opted-in auto-send through the authenticated conversation
-  pipeline. The chat voice-conversation button uses turn-based browser/device recognition, the
-  authenticated conversation pipeline, and browser/device Speech Synthesis; it does not require
-  `OPENAI_LIVE_API_KEY` and is not full-duplex streaming. On-device recognition is gated on browser
-  `processLocally` and an installed language pack; local mode has no remote fallback. Browser
-  recognition may otherwise process audio remotely. Assistant answers still use the
-  server-selected model, so availability, quotas, and possible costs depend on server configuration.
-  Optional GPT-Live WebSocket relay endpoints remain in the backend but are not used by the composer.
-  Voice has not been verified on a physical mobile device. Optional barge-in for synthesized replies
-  uses local Web Audio volume monitoring; it is best-effort, not a trained VAD model. Wake words,
-  Whisper/faster-whisper, Piper/Kokoro, native Android/iOS speech engines, and background voice
-  execution remain unimplemented or unverified.
+- **Browser and voice**: browser speech recognition remains available for one-shot dictation with
+  transcript review and explicitly opted-in auto-send. The voice-wave control now streams PCM audio
+  through the authenticated Node WebSocket proxy to the optional self-hosted Hugging Face
+  Speech-to-Speech service (Silero VAD, Parakeet TDT, Qwen3.5-4B, Qwen3-TTS). Function calls route
+  each voice turn to the existing authenticated conversation pipeline for saved context, memory,
+  research, and tools; no paid speech API key is used. The live service must be configured and run
+  separately; model downloads and GPU/hosting resources have real costs, and the normal AI provider
+  retains its existing availability/quota/cost behavior. Service health currently reports endpoint
+  and pipeline availability, not per-model runtime health; automatic component fallbacks and
+  physical iOS/Android browser testing are not implemented. See `voice-service/README.md`.
 - **Browser chat MVP**: same-origin sign-up/sign-in, authenticated chat shell, recent conversation
   list, new conversation on first message, and incremental SSE rendering.
 

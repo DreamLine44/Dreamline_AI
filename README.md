@@ -31,10 +31,12 @@ a conversational companion combined with an authorized tool-using assistant.
   it is generated.
 - **Web chat**: sign up or sign in from the browser, then chat immediately; conversations are
   created automatically and previous chats are available in the sidebar.
-- **Browser voice**: speech input/output uses browser and operating-system capabilities. On-device
-  speech recognition is available only in supported browsers with a downloaded language pack;
-  other browser recognition may process audio remotely. Voice responses use the same free-only
-  model routing policy as text chat.
+- **Live voice**: full-duplex PCM audio uses the optional self-hosted Hugging Face
+  Speech-to-Speech service (Silero VAD, Parakeet TDT, Qwen3.5-4B, Qwen3-TTS by default).
+  Voice requests are answered by DreamLine's authenticated conversation pipeline and its
+  existing memory/tools. The speech service needs no API key; see
+  [`voice-service/README.md`](./voice-service/README.md) for setup, hardware, and deployment.
+  One-shot dictation remains a separate browser/device feature.
 - **Chat attachments**: attach PNG, JPEG, WEBP, or GIF images and supported text/source files for
   analysis. Image requests require an available vision-capable model. Each send requires
   confirmation before file contents (including embedded image metadata) go to the configured AI
@@ -235,9 +237,10 @@ the returned changes and run your own tests before using them.
 - `POST /api/v1/life/memories` - save a user-approved memory
 - `PATCH /api/v1/life/memories/:memoryId` - edit a saved memory
 - `DELETE /api/v1/life/memories/:memoryId` - permanently delete a saved memory
-- `GET /api/v1/ai/providers` - authenticated provider/model readiness diagnostics, including
-  capability and free-policy eligibility; never returns API keys or provider endpoints
-- `GET /api/v1/research/status` - check which search providers are configured
+- `GET /api/v1/ai/providers` - administrator-only provider/model readiness diagnostics; never
+  returns API keys or provider endpoints
+- `GET /api/v1/research/status` - report research feature availability without exposing provider
+  configuration details
 - `POST /api/v1/research/extract` - extract one page (`{ "url": "https://..." }`); authenticated
   and limited to five pages per account per hour; uses Jina Reader without an API key
 - `POST /api/v1/location/reverse-geocode` - return an approximate area by default; clients may set
@@ -258,17 +261,16 @@ the returned changes and run your own tests before using them.
   constrained to the radius selected by the user; use a wider radius to search farther. Provider
   data may be incomplete or outdated.
 - `DELETE /api/v1/location/nearby-context` - legacy compatibility endpoint; nearby results are not cached
-- `GET /api/v1/location/nearby-provider` - report the first configured nearby provider; never
-  returns API key material
-- `GET /api/v1/location/providers` - report selected and fallback weather/nearby providers;
-  never returns API key material
+- `GET /api/v1/location/nearby-provider` - administrator-only nearby provider diagnostics
+- `GET /api/v1/location/providers` - administrator-only location provider diagnostics
 - `POST /api/v1/research/places` - search configured live web providers for a named place or address;
   optionally set `{ "readPages": true }` to extract up to three result pages
 - `POST /api/v1/research/tasks` - start authenticated Deep Research or a clearly labeled live-search
-  report (requires a unique `Idempotency-Key`; defaults to `mini`; `pro` additionally requires
-  `confirmHighCost: true`)
+  report (requires a unique `Idempotency-Key`; accepts `depth: "standard" | "advanced"`;
+  `advanced` additionally requires `confirmHighCost: true`)
 - `GET /api/v1/research/tasks?limit=20&before=<task-id>` - list your recent task summaries
 - `GET /api/v1/research/tasks/:taskId` - retrieve task status or its completed report
+- `GET /api/v1/voice/status` - administrator-only live voice diagnostics
 - `POST /api/v1/projects/audit` - multipart form with `project` file and
   `confirmProviderProcessing=true`; authenticated, returns a patched ZIP
 
@@ -500,20 +502,17 @@ English or Spanish language pack and select on-device recognition. Local mode fa
 not fall back to remote recognition. Dictation is reviewed by default; automatic sending is an
 explicit preference.
 
-The chat voice-conversation button uses turn-based browser/device speech recognition, the normal
-authenticated DreamLine conversation pipeline, and browser/device speech synthesis. It does not
-require `OPENAI_LIVE_API_KEY` and is not full-duplex streaming. Browser speech recognition may send
-audio to the browser provider; on-device recognition is available only in supported browsers with an
-installed language pack. Assistant responses still use the server-selected AI provider/model, so
-availability, quotas, and possible costs depend on server configuration. Speech synthesis uses
-available browser/operating-system voices. Users explicitly start and end each voice session.
-
-The backend also retains optional GPT-Live WebSocket relay endpoints, but the chat composer does not
-use them. “Hey DreamLine” wake-word detection, Whisper/faster-whisper, Piper/Kokoro, and native
-iOS/Android speech frameworks are not implemented or device-tested. Do not treat this web app as a
-background or always-listening assistant. Voice behavior has not been verified on a physical mobile
-device. Optional barge-in for synthesized replies uses a local Web Audio volume threshold monitor;
-it is best-effort, not a trained VAD model.
+The voice-wave control opens an authenticated, persistent WebSocket connection to the separately
+hosted Speech-to-Speech service. Silero VAD, Parakeet TDT transcription, local Qwen orchestration,
+and Qwen3-TTS audio run on that service host; WebSocket audio is proxied through the Node backend.
+The local voice model calls the existing DreamLine conversation assistant for the actual response,
+so follow-ups, saved chat context, tools, and research use the same authenticated chat pipeline.
+The service must be explicitly configured with `LIVE_VOICE_SERVICE_URL`; its model downloads and
+GPU/host resources are not free even though no paid speech API is required. The configured AI
+provider used by normal DreamLine chat may still have its own costs or quotas. See
+[`voice-service/README.md`](./voice-service/README.md) for local install, model requirements,
+deployment, and testing limits. The live path is not a background or always-listening assistant;
+physical mobile-browser behavior has not yet been verified.
 Location-aware chat questions request a fresh high-accuracy device fix for that message, even when
 the persistent “Always share location” option is off. Asking “Where am I?” triggers a reverse-
 geocoder lookup; “what places are around me?” and requests for nearby categories use the configured

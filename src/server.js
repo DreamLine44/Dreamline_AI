@@ -55,7 +55,8 @@ async function start() {
     server,
     apiPrefix: env.apiPrefix,
     clientOrigins: env.clientOrigins,
-    apiKey: env.openAiLiveApiKey,
+    serviceUrl: env.liveVoiceServiceUrl,
+    serviceToken: env.liveVoiceServiceToken,
     loadUser: (id) => mongoUserStore.findById(id),
     logger
   });

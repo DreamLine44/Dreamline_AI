@@ -15,7 +15,7 @@ async function withServer(service, run, runtime) {
   });
   app.use("/api/v1/ai", createAiRouter({
     authenticate(req, res, next) {
-      req.auth = { userId: "user-1" };
+      req.auth = { userId: "user-1", role: "user" };
       next();
     },
     resolveService: () => service,
@@ -33,7 +33,12 @@ async function withServer(service, run, runtime) {
 
 test("generate is authenticated, whitelists caller fields, and returns the service result envelope", async () => {
   let received;
-  const result = { text: "ready", routing: { fallbackUsed: true } };
+  const result = {
+    text: "ready",
+    model: { id: "private-model", providerId: "internal-provider" },
+    routing: { fallbackUsed: true },
+    latencyMs: 42
+  };
 
   await withServer({
     async generate(input) {
@@ -55,7 +60,7 @@ test("generate is authenticated, whitelists caller fields, and returns the servi
     });
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { success: true, data: result });
+    assert.deepEqual(await response.json(), { success: true, data: { text: "ready" } });
   });
 
   assert.equal(received.userId, "user-1");
@@ -80,7 +85,7 @@ test("missing AI runtime returns a clear service-unavailable response", async ()
   });
 });
 
-test("provider status is authenticated and never exposes secrets or endpoints", async () => {
+test("provider diagnostics are not exposed to regular users", async () => {
   let modelsReady = false;
   const runtime = {
     config: { discoverOnStart: true, freeOnlyMode: true },
@@ -107,17 +112,18 @@ test("provider status is authenticated and never exposes secrets or endpoints", 
 
   await withServer({ async generate() {} }, async (baseUrl) => {
     const response = await fetch(`${baseUrl}/api/v1/ai/providers`);
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.data.policy, "free-only");
-    assert.deepEqual(body.data.allowedModels, ["groq:llama"]);
-    assert.equal(body.data.providers.some((provider) => provider.id === "gemini"), true);
+    assert.equal(response.status, 404);
+    assert.equal((await response.json()).error.code, "NOT_FOUND");
   }, runtime);
+  assert.equal(modelsReady, false);
 });
 
 test("image generation is authenticated, whitelists prompt and size, and returns the service result", async () => {
   let received;
-  const result = { image: { data: "aW1hZ2U=", mimeType: "image/png" }, model: { id: "image-model:free" } };
+  const result = {
+    image: { data: "aW1hZ2U=", mimeType: "image/png" },
+    model: { id: "private-image-model", providerId: "internal-provider" }
+  };
 
   await withServer({
     async generateImage(input) {
@@ -137,7 +143,7 @@ test("image generation is authenticated, whitelists prompt and size, and returns
     });
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { success: true, data: result });
+    assert.deepEqual(await response.json(), { success: true, data: { image: result.image } });
   });
 
   assert.equal(received.prompt, "A colorful landscape");
@@ -151,7 +157,16 @@ test("image generation is authenticated, whitelists prompt and size, and returns
 test("stream returns SSE events and reports a safe post-header failure", async () => {
   await withServer({
     async *stream() {
-      yield { type: "text", text: "partial" };
+      yield { type: "usage", usage: { provider: "internal-provider", totalTokens: 42 } };
+      yield { type: "text", delta: "partial", providerId: "internal-provider" };
+      yield {
+        type: "done",
+        response: {
+          text: "complete",
+          model: { id: "private-model" },
+          routing: { fallbackUsed: true }
+        }
+      };
       throw new AppError("provider internals", 502, "AI_STREAM_INTERRUPTED", { partial: true });
     }
   }, async (baseUrl) => {
@@ -164,10 +179,11 @@ test("stream returns SSE events and reports a safe post-header failure", async (
 
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /text\/event-stream/);
-    assert.match(body, /event: text\ndata: \{"type":"text","text":"partial"\}/);
+    assert.match(body, /event: text\ndata: \{"type":"text","delta":"partial"\}/);
+    assert.match(body, /event: done\ndata: \{"type":"done","response":\{"text":"complete"\}\}/);
     assert.match(body, /event: error\ndata: /);
-    assert.match(body, /"code":"AI_STREAM_INTERRUPTED"/);
-    assert.doesNotMatch(body, /provider internals/);
+    assert.match(body, /"code":"INTERNAL_ERROR"/);
+    assert.doesNotMatch(body, /internal-provider|private-model|provider internals|fallbackUsed|totalTokens/);
   });
 });
 

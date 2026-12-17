@@ -16,6 +16,57 @@ const COORDINATE_KEYS = new Set(["latitude", "longitude"]);
 const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise", "forceRefresh"]);
 const NEARBY_KEYS = new Set([...COORDINATE_KEYS, "accuracy", "timestamp", "category", "radiusMeters", "remember"]);
 
+function requireAdmin(req) {
+  if (req.auth?.role !== "admin") {
+    throw new AppError("Not found.", 404, "NOT_FOUND");
+  }
+}
+
+function publicWeather(result) {
+  const { provider, ...publicResult } = result;
+  return publicResult;
+}
+
+function publicGeocode(result) {
+  const { provider, providerMatches, ignoredProviders, ...publicResult } = result;
+  return {
+    ...publicResult,
+    ...(Array.isArray(providerMatches) && providerMatches.length > 0
+      ? { hasAlternativeMatch: true }
+      : {})
+  };
+}
+
+function publicNearbyPlace(place) {
+  const { provider, providers, ...publicPlace } = place;
+  return {
+    ...publicPlace,
+    mapEligible: provider !== "google_places" && !providers?.includes("google_places")
+  };
+}
+
+function publicNearby(result) {
+  const { provider, providers, unavailableProviders, results, ...publicResult } = result;
+  const sourceMetadata = Array.isArray(providers) ? providers : [];
+  const attributions = sourceMetadata.map(({ attribution, attributionUrl }) => ({ attribution, attributionUrl }));
+  const fallbackAttribution = !sourceMetadata.length && result.attribution && result.attributionUrl
+    ? [{ attribution: result.attribution, attributionUrl: result.attributionUrl }]
+    : [];
+  const mapAttributions = sourceMetadata.length
+    ? sourceMetadata
+      .filter((source) => source.id !== "google_places")
+      .map(({ attribution, attributionUrl }) => ({ attribution, attributionUrl }))
+    : provider !== "google_places" ? fallbackAttribution : [];
+
+  return {
+    ...publicResult,
+    results: Array.isArray(results) ? results.map(publicNearbyPlace) : [],
+    attributions: attributions.length ? attributions : fallbackAttribution,
+    mapAttributions,
+    hasUnavailableSources: Array.isArray(unavailableProviders) && unavailableProviders.length > 0
+  };
+}
+
 export function createLocationRouter({
   authenticate = requireAuth,
   resolveWeather = (req) => req.app.locals.openWeather,
@@ -26,7 +77,7 @@ export function createLocationRouter({
   const weatherLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
     limit: 10,
-    message: "Local weather checks are limited to 10 per hour to control provider usage.",
+    message: "Local weather checks are limited to 10 per hour. Please try again later.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
   const placesLimit = createProviderAwareLocationLimiter({
@@ -41,11 +92,12 @@ export function createLocationRouter({
   const forecastLimit = createRateLimiter({
     windowMs: 60 * 60 * 1000,
     limit: 5,
-    message: "Weather forecasts are limited to 5 per hour to control provider usage.",
+    message: "Weather forecasts are limited to 5 per hour. Please try again later.",
     keyGenerator: (req) => String(req.auth?.userId ?? req.ip)
   });
 
   router.get("/nearby-provider", authenticate, (req, res) => {
+    requireAdmin(req);
     const service = resolvePlaces(req);
     res.status(200).json({
       success: true,
@@ -54,6 +106,7 @@ export function createLocationRouter({
   });
 
   router.get("/providers", authenticate, (req, res) => {
+    requireAdmin(req);
     const weather = resolveWeather(req);
     const places = resolvePlaces(req);
     const geocoder = resolveGeocoder(req);
@@ -90,11 +143,11 @@ export function createLocationRouter({
     }
     const service = resolveWeather(req);
     if (!service?.configured) {
-      throw new AppError("Free local weather is not configured.", 503, "WEATHER_UNAVAILABLE");
+      throw new AppError("Local weather is currently unavailable.", 503, "WEATHER_UNAVAILABLE");
     }
     res.status(200).json({
       success: true,
-      data: await service.forecast({ latitude: body.latitude, longitude: body.longitude })
+      data: publicWeather(await service.forecast({ latitude: body.latitude, longitude: body.longitude }))
     });
   }));
   router.post("/reverse-geocode", authenticate, geocodeLimit, asyncHandler(async (req, res) => {
@@ -119,7 +172,7 @@ export function createLocationRouter({
       precise: body.precise ?? false,
       forceRefresh: body.forceRefresh ?? false
     });
-    res.status(200).json({ success: true, data: result });
+    res.status(200).json({ success: true, data: publicGeocode(result) });
   }));
 
   router.post("/weather", authenticate, weatherLimit, asyncHandler(async (req, res) => {
@@ -136,14 +189,14 @@ export function createLocationRouter({
 
     const service = resolveWeather(req);
     if (!service?.configured) {
-      throw new AppError("Free local weather is not configured.", 503, "WEATHER_UNAVAILABLE");
+      throw new AppError("Local weather is currently unavailable.", 503, "WEATHER_UNAVAILABLE");
     }
 
     const weather = await service.currentWeather({
       latitude: body.latitude,
       longitude: body.longitude
     });
-    res.status(200).json({ success: true, data: weather });
+    res.status(200).json({ success: true, data: publicWeather(weather) });
   }));
 
   router.post("/nearby", authenticate, placesLimit, asyncHandler(async (req, res) => {
@@ -183,7 +236,7 @@ export function createLocationRouter({
         signal: scope.signal
       });
       if (scope.signal.aborted || res.destroyed) return;
-      res.status(200).json({ success: true, data: result });
+      res.status(200).json({ success: true, data: publicNearby(result) });
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
     } finally {

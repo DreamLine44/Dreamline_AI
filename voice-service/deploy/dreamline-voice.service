@@ -1,0 +1,22 @@
+[Unit]
+Description=DreamLine self-hosted speech-to-speech service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=dreamline-voice
+Group=dreamline-voice
+WorkingDirectory=/opt/dreamline-ai
+Environment=HF_HOME=/var/lib/dreamline-voice/huggingface
+ExecStart=/opt/dreamline-ai/.voice-venv/bin/speech-to-speech serve -f /opt/dreamline-ai/voice-service/config-small.yaml --name dreamline
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dreamline-voice
+
+[Install]
+WantedBy=multi-user.target

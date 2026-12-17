@@ -1,0 +1,20 @@
+[Unit]
+Description=DreamLine authenticated voice WebSocket reverse proxy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/dreamline-voice.env
+ExecStartPre=/usr/bin/test -n ${VOICE_DOMAIN}
+ExecStartPre=/usr/bin/test -n ${LIVE_VOICE_SERVICE_TOKEN}
+ExecStart=/usr/bin/caddy run --environ --config /etc/caddy/Caddyfile
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

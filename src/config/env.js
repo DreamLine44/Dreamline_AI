@@ -81,6 +81,46 @@ function validateApiPrefix(value) {
   return value === "/" ? "" : value.replace(/\/+$/, "");
 }
 
+function validateLiveVoiceServiceUrl(value, { isProduction }) {
+  if (!value) return "";
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("LIVE_VOICE_SERVICE_URL must be a valid WebSocket URL.");
+  }
+  if (
+    !["ws:", "wss:"].includes(url.protocol) ||
+    !url.hostname ||
+    url.username || url.password || url.search || url.hash
+  ) {
+    throw new Error("LIVE_VOICE_SERVICE_URL must be a ws:// or wss:// endpoint without credentials or query parameters.");
+  }
+  if (
+    isProduction &&
+    url.protocol === "ws:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase())
+  ) {
+    throw new Error("LIVE_VOICE_SERVICE_URL must use wss:// for remote production voice services.");
+  }
+  return url.toString().replace(/\/$/, "");
+}
+
+function validateLiveVoiceServiceToken(value, serviceUrl) {
+  const token = value.trim();
+  if (token && token.length < 32) {
+    throw new Error("LIVE_VOICE_SERVICE_TOKEN must be at least 32 characters.");
+  }
+  if (serviceUrl) {
+    const hostname = new URL(serviceUrl).hostname.toLowerCase();
+    const local = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname);
+    if (!local && !token) {
+      throw new Error("LIVE_VOICE_SERVICE_TOKEN is required for a remote live voice service.");
+    }
+  }
+  return token;
+}
+
 function validateJwtExpiresIn(value) {
   if (!/^([1-9]\d*)(ms|s|m|h|d|w|y)$/.test(value)) {
     throw new Error("JWT_ACCESS_EXPIRES_IN must be a positive duration such as 15m or 1h.");
@@ -168,6 +208,7 @@ const clientOrigin = readString("CLIENT_ORIGIN", "http://localhost:5173");
 const trustProxyHops = readInt("TRUST_PROXY", 0, { min: 0, max: 10 });
 const apiPrefix = validateApiPrefix(readString("API_PREFIX", "/api/v1"));
 const jwtAccessExpiresIn = validateJwtExpiresIn(readString("JWT_ACCESS_EXPIRES_IN", "15m"));
+const liveVoiceServiceUrl = validateLiveVoiceServiceUrl(readString("LIVE_VOICE_SERVICE_URL"), { isProduction });
 
 export const env = Object.freeze({
   nodeEnv,
@@ -179,7 +220,8 @@ export const env = Object.freeze({
   trustProxy: trustProxyHops > 0 ? trustProxyHops : false,
   mongoUri: readString("MONGODB_URI"),
   mongoServerSelectionTimeoutMs: readInt("MONGODB_SERVER_SELECTION_TIMEOUT_MS", 15000, { min: 1000, max: 60000 }),
-  openAiLiveApiKey: readString("OPENAI_LIVE_API_KEY"),
+  liveVoiceServiceUrl,
+  liveVoiceServiceToken: validateLiveVoiceServiceToken(readString("LIVE_VOICE_SERVICE_TOKEN"), liveVoiceServiceUrl),
   tavilyApiKey: readString("TAVILY_API_KEY"),
   exaApiKey: readString("EXA_API_KEY"),
   firecrawlApiKey: readString("FIRECRAWL_API_KEY"),

@@ -1,0 +1,42 @@
+schema_version: 1
+
+blocks:
+  vad:
+    kind: vad
+    backend: silero
+  stt:
+    kind: stt
+    backend: faster-whisper
+    settings:
+      faster_whisper_stt_model_name: tiny
+      faster_whisper_stt_device: cpu
+      faster_whisper_stt_compute_type: int8
+  llm:
+    kind: llm
+    backend: transformers
+    settings:
+      model_name: Qwen/Qwen3.5-0.8B
+      llm_device: cpu
+      llm_gen_max_new_tokens: 96
+  tts:
+    kind: tts
+    backend: kokoro
+    settings:
+      kokoro_device: cpu
+
+pipelines:
+  dreamline:
+    options:
+      enable_live_transcription: true
+    stages:
+      vad: vad
+      stt: stt
+      llm: llm
+      tts: tts
+
+runtime:
+  log_level: info
+  torch_num_threads: 4
+  server:
+    host: 127.0.0.1
+    port: 8765

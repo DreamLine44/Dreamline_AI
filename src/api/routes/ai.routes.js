@@ -45,9 +45,8 @@ function streamError(error, requestId) {
   return {
     success: false,
     error: {
-      code: operational ? error.code : "INTERNAL_ERROR",
+      code: statusCode >= 500 ? "INTERNAL_ERROR" : operational ? error.code : "INTERNAL_ERROR",
       message: statusCode >= 500 ? "The AI stream failed. Please try again." : error.message,
-      ...(operational && error.details ? { details: error.details } : {})
     },
     requestId
   };
@@ -66,6 +65,9 @@ export function createAiRouter({
   });
 
   router.get("/providers", authenticate, asyncHandler(async (req, res) => {
+    if (req.auth?.role !== "admin") {
+      throw new AppError("Not found.", 404, "NOT_FOUND");
+    }
     const runtime = resolveRuntime(req);
     if (!runtime) throw new AppError("The AI service is not available.", 503, "AI_SERVICE_UNAVAILABLE");
     await runtime.ensureModelsReady?.();
@@ -124,7 +126,7 @@ export function createAiRouter({
     const scope = clientAbortScope(req, res);
     try {
       const result = await getService(req, resolveService).generate(requestInput(req, scope.signal));
-      if (!res.destroyed) res.status(200).json({ success: true, data: result });
+      if (!res.destroyed) res.status(200).json({ success: true, data: { text: result.text } });
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
     } finally {
@@ -144,7 +146,7 @@ export function createAiRouter({
         requestType: "image_generation",
         signal: scope.signal
       });
-      if (!res.destroyed) res.status(200).json({ success: true, data: result });
+      if (!res.destroyed) res.status(200).json({ success: true, data: { image: result.image } });
     } catch (error) {
       if (!scope.signal.aborted && !res.destroyed) throw error;
     } finally {
@@ -173,7 +175,15 @@ export function createAiRouter({
       });
       res.flushHeaders();
       while (!step.done && !scope.signal.aborted && !res.destroyed) {
-        if (!await writeSse(res, step.value, scope.signal)) break;
+        const event = step.value;
+        if (event.type === "text") {
+          if (!await writeSse(res, { type: "text", delta: event.delta }, scope.signal)) break;
+        } else if (event.type === "done") {
+          if (!await writeSse(res, {
+            type: "done",
+            response: { text: event.response?.text }
+          }, scope.signal)) break;
+        }
         step = await iterator.next();
       }
       if (!res.destroyed && !res.writableEnded) res.end();
