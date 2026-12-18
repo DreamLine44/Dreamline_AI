@@ -226,6 +226,7 @@ export const env = Object.freeze({
   cloudinaryApiKey: readString("CLOUDINARY_API_KEY"),
   cloudinaryApiSecret: readString("CLOUDINARY_API_SECRET"),
   cloudinaryFolder: readString("CLOUDINARY_FOLDER", "dreamline-ai"),
+  cloudinaryUploadPreset: readString("CLOUDINARY_UPLOAD_PRESET"),
   tavilyApiKey: readString("TAVILY_API_KEY"),
   exaApiKey: readString("EXA_API_KEY"),
   firecrawlApiKey: readString("FIRECRAWL_API_KEY"),

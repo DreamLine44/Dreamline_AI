@@ -34,6 +34,22 @@ DreamLine conversation model or provider settings.
 
 ## Run locally on Windows (smoke test)
 
+### Lightweight integration mock
+
+For frontend/backend integration work without installing speech models, run:
+
+```powershell
+npm run voice:mock
+```
+
+The mock listens on `ws://127.0.0.1:8765/v1/realtime` and exposes
+`http://127.0.0.1:8765/v1/realtime/capabilities`. Configure
+`LIVE_VOICE_SERVICE_URL=ws://127.0.0.1:8765/v1/realtime` in the Node
+environment and restart Node. The adapter sends deterministic mock transcript,
+tool-call, and response events; it does not perform microphone transcription,
+speech synthesis, or model inference. It is suitable only for integration and
+UI development and must not be deployed as a production voice service.
+
 Use Python 3.11. From the backend project root in PowerShell:
 
 ```powershell
@@ -81,8 +97,17 @@ sudo -u dreamline-voice /opt/dreamline-ai/.voice-venv/bin/python -m pip install 
   "qwentts-cpp-python==0.3.1+cpu" \
   --find-links https://huggingface.co/datasets/andito/qwentts-cpp-python-wheels/tree/main/whl/cpu
 sudo -u dreamline-voice /opt/dreamline-ai/.voice-venv/bin/python -m pip install \
-  "speech-to-speech[faster-whisper,kokoro]==1.1.0"
+  -r /opt/dreamline-ai/voice-service/requirements.txt
 ```
+
+The CPU PyTorch command is intentionally separate because it must come from
+the CPU wheel index. `requirements.txt` contains the Speech-to-Speech
+package and the Faster-Whisper/Kokoro extras used by `config-small.yaml`.
+The upstream package is run by its `speech-to-speech` CLI in the included
+systemd unit. Uvicorn is not added as an assumed process manager because this
+repository does not have evidence that the package exposes an ASGI/ASGI
+application entry point; systemd (or another supervisor) is the supported
+direct-process boundary here.
 
 The CPU PyTorch and Qwen TTS CPU wheels avoid pulling a CUDA runtime onto a
 CPU-only host. The selected small config uses Kokoro rather than Qwen3-TTS, but
@@ -180,7 +205,7 @@ always-on inference.
 | Option | Relevant published limit | Result |
 |---|---|---|
 | Hugging Face ZeroGPU | Free accounts may host up to two Gradio ZeroGPU Spaces and receive five GPU minutes/day. ZeroGPU is Gradio-only and allocates GPU for bounded function calls. | Useful for a short demonstration, not this persistent Realtime WebSocket service. |
-| Hugging Face CPU Basic Spaces | 2 vCPU/16 GB RAM; free hardware sleeps after idle. Creating a Gradio/Docker compute Space requires a paid account plan. | Enough memory for experimenting with `config-small`, but does not meet the no-billing requirement or reliable always-on service requirement. |
+| Hugging Face CPU Basic Spaces | 2 vCPU/16 GB RAM; free hardware sleeps after idle. Creating a compute Space requires a paid account plan. | Enough memory for experimenting with `config-small`, but does not meet the no-billing requirement or reliable always-on service requirement. |
 | Render Free Web Service | WebSockets work, but instances have 512 MB RAM, sleep after 15 minutes without inbound traffic, and use ephemeral disk. | Insufficient for the selected models and persistent model cache. |
 | Cloudflare Workers Free | WebSockets are supported; each isolate has 128 MB memory and 10 ms CPU per request. | Suitable for a signaling/proxy layer, not speech-model inference. |
 | Google Colab Free | GPU/TPU availability is temporary; the free managed runtime prohibits using it as a web service or remote proxy and can terminate sessions. | Not a deployable voice host. |

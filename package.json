@@ -15,7 +15,8 @@
     "check": "node scripts/check-syntax.mjs",
     "smoke:deployment": "node scripts/deployment-smoke.mjs",
     "build:frontend": "npm --prefix ../Dreamline-AI_Frontend run build:backend",
-    "typecheck:frontend": "npm --prefix ../Dreamline-AI_Frontend run typecheck"
+    "typecheck:frontend": "npm --prefix ../Dreamline-AI_Frontend run typecheck",
+    "voice:mock": "node voice-service/mock-server.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
