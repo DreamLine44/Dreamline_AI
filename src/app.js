@@ -62,11 +62,14 @@ export function createApp() {
   app.use(requestLogger);
   app.use(compression());
 
-  // Rate limiting runs before body parsing so floods are rejected cheaply.
-  app.use(`${env.apiPrefix}/`, createRateLimiter({
-    windowMs: env.apiRateLimitWindowMs,
-    limit: env.apiRateLimitMax
-  }));
+  // API_RATE_LIMIT_MAX=0 disables the general application request limiter. Provider
+  // availability and provider/account quotas are handled by model routing.
+  if (env.apiRateLimitMax > 0) {
+    app.use(`${env.apiPrefix}/`, createRateLimiter({
+      windowMs: env.apiRateLimitWindowMs,
+      limit: env.apiRateLimitMax
+    }));
+  }
 
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: false, limit: "1mb" }));

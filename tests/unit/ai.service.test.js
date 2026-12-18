@@ -115,13 +115,13 @@ test("a failing provider is retried, then the request fails over - with the whol
   });
 });
 
-test("a short Retry-After is waited out on the same model - no fail-over needed", async () => {
+test("a short Retry-After fails over immediately instead of waiting", async () => {
   await inWorld({}, async ({ service, b, counts }) => {
     b.groq.chat = (r, q, res, n) => (n === 1 ? fail(429, "Rate limit reached", { "retry-after": "0" })(r, q, res) : ok("recovered")(r, q, res));
     const out = await service.generate(hello());
-    assert.equal(out.text, "recovered");
-    assert.equal(out.routing.fallbackUsed, false);
-    assert.deepEqual(counts, { groq: 2, openrouter: 0, gemini: 0 });
+    assert.equal(out.text, "openrouter says hi");
+    assert.equal(out.routing.fallbackUsed, true);
+    assert.deepEqual(counts, { groq: 1, openrouter: 1, gemini: 0 });
   });
 });
 

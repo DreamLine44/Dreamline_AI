@@ -65,15 +65,18 @@ test("when retries are used up the next candidate is tried and the answer is fla
   assert.ok(clock.delays[1] > clock.delays[0]);
 });
 
-test("Retry-After is honoured when short, and a long one means fail over immediately instead of stalling", async () => {
+test("rate limits fail over immediately instead of waiting on Retry-After", async () => {
   const short = rig();
-  await short.executor.run({ candidates: [cand("a", "1")], operation: scripted({ "a:1": [E(ErrorKind.RATE_LIMIT, { retryAfterMs: 3000 }), OK()] }, short.clock).operation });
-  assert.deepEqual(short.clock.delays, [3000]);
+  const shortScript = scripted({ "a:1": [E(ErrorKind.RATE_LIMIT, { retryAfterMs: 3000 })], "b:2": [OK("b")] }, short.clock);
+  const out = await short.executor.run({ candidates: [cand("a", "1"), cand("b", "2")], operation: shortScript.operation });
+  assert.equal(out.result.text, "b");
+  assert.deepEqual(short.clock.delays, []);
+  assert.deepEqual(shortScript.calls.map((c) => c.ref), ["a:1", "b:2"]);
 
   const long = rig();
   const { operation, calls } = scripted({ "a:1": [E(ErrorKind.RATE_LIMIT, { retryAfterMs: 120_000 })], "b:2": [OK("b")] }, long.clock);
-  const out = await long.executor.run({ candidates: [cand("a", "1"), cand("b", "2")], operation });
-  assert.equal(out.result.text, "b");
+  const longOut = await long.executor.run({ candidates: [cand("a", "1"), cand("b", "2")], operation });
+  assert.equal(longOut.result.text, "b");
   assert.deepEqual(long.clock.delays, [], "no waiting at all");
   assert.deepEqual(calls.map((c) => c.ref), ["a:1", "b:2"]);
 });

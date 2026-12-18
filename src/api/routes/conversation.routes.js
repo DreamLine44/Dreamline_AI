@@ -34,6 +34,7 @@ import { normalizePublicError } from "../../core/middleware/errorHandler.js";
 import { logger } from "../../core/utils/logger.js";
 import { textOf } from "../../ai/request.js";
 import { normalizeConversationSources } from "../../conversations/sources.js";
+import { uploadAttachment } from "../../storage/cloudinary.js";
 
 const TITLE_LIMIT = 120;
 const USER_MESSAGE_MAX_BYTES = 32 * 1024;
@@ -262,6 +263,7 @@ function parseChatAttachments(files, consent) {
     const name = safeAttachmentName(file.originalname);
     const imageMime = detectImageMime(file.buffer);
     if (imageMime) {
+      void uploadAttachment(file.buffer, { kind: "image", name });
       return { kind: "image", name, mimeType: imageMime, data: file.buffer.toString("base64") };
     }
 
@@ -286,6 +288,7 @@ function parseChatAttachments(files, consent) {
     if (text.includes("\u0000")) {
       throw new AppError(`"${name}" appears to be a binary file, not a supported text document.`, 415, "UNSUPPORTED_CHAT_ATTACHMENT");
     }
+    void uploadAttachment(file.buffer, { kind: "text", name });
     return { kind: "text", name, text };
   });
   return attachments;
@@ -2231,6 +2234,13 @@ export function createConversationRouter({
           lifeMemorySaveStatus
         }
       );
+      const finalUserMessage = messages.at(-1);
+      const finalUserParts = Array.isArray(finalUserMessage?.content) ? finalUserMessage.content : [];
+      logger.info("conversation_ai_image_input", {
+        requestId: req.id,
+        imageParts: finalUserParts.filter((part) => part?.type === "image").length,
+        textParts: finalUserParts.filter((part) => part?.type === "text").length
+      });
       const startedStream = await startStreamWithVisionOcrFallback(
         service,
         aiInput(req, scope, messages, routingPlan),
@@ -2264,6 +2274,18 @@ export function createConversationRouter({
         }
         if (event.type === "done") {
           const originalText = event.response?.text ?? "";
+          logger.info("conversation_ai_vision_result", {
+            requestId: req.id,
+            modelRef: event.response?.model?.ref,
+            providerId: event.response?.model?.providerId,
+            fallbackUsed: event.response?.routing?.fallbackUsed,
+            attempts: (event.response?.routing?.attempts ?? []).map((attempt) => ({
+              providerId: attempt.providerId,
+              model: attempt.model,
+              outcome: attempt.outcome,
+              errorKind: attempt.errorKind
+            }))
+          });
           const responseText = safeResearchAnswer(originalText, research, content);
           const sourcedResult = appendResearchSources(responseText, research, lifeMemorySaveStatus, content);
           if (researchOutputHeld) {

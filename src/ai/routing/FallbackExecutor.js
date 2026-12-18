@@ -18,9 +18,9 @@ import { abortableSleep, computeRetryDelay } from "./backoff.js";
 
 export const DEFAULT_EXECUTOR_CONFIG = Object.freeze({
   maxRetriesPerModel: 1,
-  retryBaseDelayMs: 500,
-  retryMaxDelayMs: 8000,
-  maxRetryAfterMs: 15_000,
+  retryBaseDelayMs: 250,
+  retryMaxDelayMs: 2000,
+  maxRetryAfterMs: 3000,
   totalTimeoutMs: 120_000,
   maxAttempts: 100,
   attemptTimeoutMs: undefined // undefined: each adapter's own request timeout applies
@@ -84,6 +84,15 @@ export class FallbackExecutor {
   #decide(err, cand, tryIndex, st, { canRetry = true, canMove = true } = {}) {
     st.lastError = err;
     if (TERMINAL.has(err.kind)) return { action: "stop", reason: "cancelled" };
+
+    // A rate limit/quota response belongs to the current provider/model. Waiting here
+    // stalls the user and duplicate retries do not improve availability; fail over now.
+    if (err.kind === ErrorKind.RATE_LIMIT || err.kind === ErrorKind.QUOTA) {
+      if (!canMove) return { action: "stop", reason: "terminal_error" };
+      if (!st.fallback) return { action: "stop", reason: "pinned_model_failed" };
+      if (!err.fallbackEligible) return { action: "stop", reason: "terminal_error" };
+      return { action: "next" };
+    }
 
     if (err.kind === ErrorKind.CONTEXT_LENGTH && cand.model.contextWindow) {
       st.remaining = st.remaining.filter((c) => !c.model.contextWindow || c.model.contextWindow > cand.model.contextWindow);

@@ -6,7 +6,7 @@ import { classifyTask } from "./routing/classifyTask.js";
 import { estimateCostUsd, estimateMessagesTokens, estimateTokens, estimateToolsTokens, resolveUsage } from "./usage/estimate.js";
 import { verifyResponse } from "./verify.js";
 import { normalizeGenerateRequest, normalizeImageGenerationRequest } from "./request.js";
-import { ModelKind } from "./capabilities.js";
+import { Capability, ModelKind } from "./capabilities.js";
 import { FinishReason, unavailableUsage } from "./response.js";
 
 // The one entry point for AI work. Nothing else should talk to providers directly, so every call
@@ -110,11 +110,14 @@ export class AiService {
 
     const temporary = Object.keys(summary).some((r) => r.startsWith("health_"));
     const retryAt = Math.min(...selection.rejected.filter((r) => r.retryAt).map((r) => r.retryAt), Infinity);
+    const requiresImages = selection.requirements?.required?.includes(Capability.IMAGE_UNDERSTANDING);
     return new AppError(
       temporary
         ? "The AI providers that can handle this are temporarily unavailable. Please try again shortly."
         : kind === ModelKind.IMAGE_GENERATION
           ? "No configured image-generation model can handle this request."
+          : requiresImages
+          ? "No configured AI model supports image analysis. Configure a vision-capable provider/model, or use an image containing readable text for OCR fallback."
           : "No configured AI model can handle this request.",
       503, "NO_SUITABLE_MODEL",
       { temporary, required: selection.requirements.required, reasons: summary, retryAt: Number.isFinite(retryAt) ? new Date(retryAt).toISOString() : undefined }
