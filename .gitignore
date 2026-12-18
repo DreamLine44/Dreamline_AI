@@ -10,3 +10,7 @@ uploads/
 .DS_Store
 others/notes-1.txt
 notes.txt
+.voice-venv/
+.voice-wheels/
+hf-cache/
+**/*.whl
