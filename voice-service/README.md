@@ -198,6 +198,28 @@ Check `GET /api/v1/voice/status` while signed in. It should report
 
 ## Free hosting findings
 
+The $0 architecture should treat the browser-native voice path as the primary
+candidate until a genuinely free, always-on voice host is proven:
+
+- Vercel Hobby is a free frontend option, subject to its published Hobby
+  limits and account rules.
+- Railway Free can host a small Node backend within its $5 monthly usage credit
+  and no-card/no-subscription model, but Railway currently documents sleep after
+  5–10 minutes without outbound traffic and a 1 vCPU/0.5 GB per-service limit.
+  That is unsuitable for a dependable persistent speech server and may be too
+  constrained for DreamLine's Node footprint depending on usage.
+- Hugging Face free/ZeroGPU options are not a persistent Realtime WebSocket
+  replacement: compute Spaces require a paid plan unless a ZeroGPU exception
+  applies, ZeroGPU is Gradio-only and quota-limited, and free hardware can sleep.
+- Render Free spins down after 15 minutes, has ephemeral local storage, and
+  publishes production limitations.
+
+No option verified here is a guaranteed, no-card, always-on, persistent
+WebSocket voice inference host with enough resources for the heavy pipeline.
+Do not substitute a trial or paid upgrade by omission. If no qualifying voice
+host exists, use the frontend browser-native speech-recognition/speech-synthesis
+fallback and clearly label browser/provider behavior as device/browser dependent.
+
 No option found meets **all** of: no payment method/billing, persistent
 WebSocket service, sufficient CPU/GPU and memory for the models, and reliable
 always-on inference.
