@@ -164,22 +164,19 @@ test("website extraction is authenticated, bounded to URL input, and hides provi
   });
 });
 
-test("live place research returns source snippets without provider diagnostics", async () => {
+test("live place research uses keyless search without provider diagnostics", async () => {
   const service = {
     configured: true,
-    async webSearchAll(query, { signal }) {
+    providerStatuses: [{ id: "duckduckgo", configured: true }, { id: "exa", configured: true }],
+    async webSearch(query, { signal, providerId }) {
       assert.equal(query, "pharmacies near Kotu");
       assert.ok(signal instanceof AbortSignal);
+      assert.equal(providerId, "duckduckgo");
       return {
-        partial: true,
-        providers: [
-          { id: "exa", name: "Exa", status: "searched", resultCount: 1 },
-          { id: "duckduckgo", name: "DuckDuckGo (keyless)", status: "failed", resultCount: 0, errorCode: "DUCKDUCKGO_UNAVAILABLE" }
-        ],
+        provider: "duckduckgo",
         sources: [{
           title: "Kotu pharmacy listing",
           url: "https://example.com/kotu-pharmacy",
-          provider: "exa",
           content: "Search snippet for a business near Kotu."
         }]
       };
@@ -191,7 +188,7 @@ test("live place research returns source snippets without provider diagnostics",
     assert.equal(response.status, 200);
     const data = (await response.json()).data;
     assert.equal(data.query, "pharmacies near Kotu");
-    assert.equal(data.partial, true);
+    assert.equal(data.partial, false);
     assert.equal("providers" in data, false);
     assert.deepEqual(data.pageReads, { attempted: 0, succeeded: 0 });
     assert.equal("provider" in data.sources[0], false);
@@ -200,29 +197,28 @@ test("live place research returns source snippets without provider diagnostics",
   });
 });
 
-test("live place research reads search-result pages with the configured extraction provider", async () => {
+test("live place research reads search-result pages with Jina rather than paid extraction providers", async () => {
   const service = {
     configured: true,
+    providerStatuses: [{ id: "duckduckgo", configured: true }],
     websiteExtractionProvider: { id: "firecrawl" },
     websiteExtractionStatuses: [
       { id: "firecrawl", name: "Firecrawl", configured: true },
       { id: "jina", name: "Jina Reader", configured: true }
     ],
-    async webSearchAll() {
+    async webSearch(_query, { providerId }) {
+      assert.equal(providerId, "duckduckgo");
       return {
-        partial: false,
-        providers: [{ id: "exa", name: "Exa", status: "searched", resultCount: 2 }],
+        provider: "duckduckgo",
         sources: [
           {
             title: "New clinic listing",
             url: "https://example.com/new-clinic#locations",
-            provider: "exa",
             content: "Search snippet."
           },
           {
             title: "Another clinic listing",
             url: "https://example.com/another-clinic",
-            provider: "exa",
             content: "Fallback snippet."
           }
         ]
@@ -230,12 +226,13 @@ test("live place research reads search-result pages with the configured extracti
     },
     async extractWebsite(url, { signal, providerId }) {
       assert.ok(signal instanceof AbortSignal);
-      assert.equal(providerId, "firecrawl");
+      assert.equal(providerId, "jina");
       if (url === "https://example.com/another-clinic") throw new Error("Extraction unavailable.");
       assert.equal(url, "https://example.com/new-clinic");
       return {
         source: { title: "New clinic, officially listed" },
-        content: "Official source page with its current address and opening details."
+        content: "Official source page with its current address and opening details.",
+        extractedAt: "2025-02-02T00:00:00.000Z"
       };
     }
   };
@@ -248,16 +245,53 @@ test("live place research reads search-result pages with the configured extracti
     assert.equal("provider" in data.sources[0], false);
     assert.equal(data.sources[0].pageRead, true);
     assert.equal(data.sources[0].title, "New clinic, officially listed");
+    assert.equal(data.sources[0].extractedAt, "2025-02-02T00:00:00.000Z");
     assert.match(data.sources[0].content, /current address/);
     assert.equal(data.sources[1].pageRead, undefined);
     assert.equal(data.sources[1].content, "Fallback snippet.");
   });
 });
 
+test("live place research does not use a paid extractor when Jina is unavailable", async () => {
+  let extractionCalls = 0;
+  const service = {
+    configured: true,
+    providerStatuses: [{ id: "duckduckgo", configured: true }],
+    websiteExtractionProvider: { id: "firecrawl" },
+    websiteExtractionStatuses: [{ id: "firecrawl", configured: true }, { id: "jina", configured: false }],
+    async webSearch() {
+      return {
+        sources: [{
+          title: "Local listing",
+          url: "https://example.com/local-listing",
+          content: "Search snippet."
+        }]
+      };
+    },
+    async extractWebsite() {
+      extractionCalls++;
+      return { content: "Must not use a paid extraction provider." };
+    }
+  };
+
+  await withServer({ service }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/places`, { query: "local listing", readPages: true });
+    assert.equal(response.status, 200);
+    const data = (await response.json()).data;
+    assert.deepEqual(data.pageReads, { attempted: 0, succeeded: 0 });
+    assert.equal(data.sources[0].pageRead, undefined);
+  });
+  assert.equal(extractionCalls, 0);
+});
+
 test("live place research validates search requests and rejects unknown fields", async () => {
   await withServer({
     store: new FakeResearchTaskStore(),
-    service: { configured: true, async webSearchAll() { assert.fail("Invalid requests must not search."); } }
+    service: {
+      configured: true,
+      providerStatuses: [{ id: "duckduckgo", configured: true }],
+      async webSearch() { assert.fail("Invalid requests must not search."); }
+    }
   }, async ({ baseUrl }) => {
     for (const body of [
       { query: "" },

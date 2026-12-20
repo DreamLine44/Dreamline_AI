@@ -16,6 +16,12 @@ function selectedWebsiteExtractionProvider(service) {
     ?? null;
 }
 
+function freeWebsiteExtractionProvider(service) {
+  return service.websiteExtractionStatuses?.find((provider) =>
+    provider.id === "jina" && provider.configured === true
+  ) ?? null;
+}
+
 function canonicalResearchUrl(value) {
   try {
     const url = new URL(value);
@@ -37,7 +43,7 @@ function publicResearchSources(sources) {
 }
 
 async function readPlaceResearchPages(service, sources, signal) {
-  const selectedProvider = selectedWebsiteExtractionProvider(service);
+  const selectedProvider = freeWebsiteExtractionProvider(service);
   const pageReads = {
     attempted: 0,
     succeeded: 0
@@ -64,7 +70,8 @@ async function readPlaceResearchPages(service, sources, signal) {
           ? result.source.title.slice(0, 240)
           : source.title,
         content: result.content.slice(0, 4000),
-        pageRead: true
+        pageRead: true,
+        ...(typeof result.extractedAt === "string" ? { extractedAt: result.extractedAt } : {})
       };
     } catch (error) {
       if (signal?.aborted || error?.code === "REQUEST_CANCELLED" || error?.statusCode === 499) throw error;
@@ -147,12 +154,15 @@ export function createResearchRouter({
     }
 
     const service = resolveService(req);
-    if (typeof service?.webSearchAll !== "function" || service.configured !== true) {
+    const keylessSearchAvailable = service?.providerStatuses?.some((provider) =>
+      provider.id === "duckduckgo" && provider.configured === true
+    );
+    if (typeof service?.webSearch !== "function" || !keylessSearchAvailable) {
       throw new AppError("Live place research is currently unavailable.", 503, "PLACE_RESEARCH_UNAVAILABLE");
     }
     const scope = clientAbortScope(req, res);
     try {
-      const result = await service.webSearchAll(query, { signal: scope.signal });
+      const result = await service.webSearch(query, { signal: scope.signal, providerId: "duckduckgo" });
       if (scope.signal.aborted || res.destroyed) return;
       const { sources, pageReads } = body.readPages === true
         ? await readPlaceResearchPages(service, result.sources, scope.signal)
@@ -166,7 +176,7 @@ export function createResearchRouter({
         data: {
           query,
           searchedAt: new Date().toISOString(),
-          partial: result.partial === true,
+          partial: false,
           pageReads,
           sources: publicResearchSources(sources)
         }
