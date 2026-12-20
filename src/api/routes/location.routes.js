@@ -14,7 +14,7 @@ import {
 
 const COORDINATE_KEYS = new Set(["latitude", "longitude"]);
 const GEOCODE_KEYS = new Set([...COORDINATE_KEYS, "precise", "forceRefresh"]);
-const NEARBY_KEYS = new Set([...COORDINATE_KEYS, "accuracy", "timestamp", "category", "radiusMeters", "remember"]);
+const NEARBY_KEYS = new Set([...COORDINATE_KEYS, "accuracy", "timestamp", "category", "query", "radiusMeters", "remember"]);
 
 function requireAdmin(req) {
   if (req.auth?.role !== "admin") {
@@ -83,7 +83,7 @@ export function createLocationRouter({
   const placesLimit = createProviderAwareLocationLimiter({
     resolveProvider: (req) => {
       const service = resolvePlaces(req);
-      return nearbyProviderCandidates(service, req.body?.radiusMeters);
+      return nearbyProviderCandidates(service, req.body?.radiusMeters, req.body?.query);
     }
   });
   const geocodeLimit = createProviderAwareLocationLimiter({
@@ -212,9 +212,11 @@ export function createLocationRouter({
         typeof body.accuracy !== "number" || !Number.isFinite(body.accuracy) || body.accuracy <= 0 ||
         typeof body.timestamp !== "string" || !Number.isFinite(Date.parse(body.timestamp)) ||
         typeof body.category !== "string" || !Object.hasOwn(nearbyPlaceCategories, body.category) ||
+        (body.query !== undefined && (typeof body.query !== "string" || body.query.length > 100 || /[\u0000-\u001f\u007f]/.test(body.query))) ||
+        (typeof body.query === "string" && body.query.trim().length === 1) ||
         (body.radiusMeters !== undefined && !nearbyPlaceRadii.includes(body.radiusMeters)) ||
         (body.remember !== undefined && typeof body.remember !== "boolean") ||
-        (body.remember === true && body.category !== "places")
+        (body.remember === true && (body.category !== "places" || Boolean(body.query?.trim())))
       ) {
         throw new AppError("Provide a fresh device location with accuracy, a supported category, and a valid radius.", 400, "INVALID_NEARBY_SEARCH");
       }
@@ -232,6 +234,7 @@ export function createLocationRouter({
         latitude: body.latitude,
         longitude: body.longitude,
         category: body.category,
+        ...(typeof body.query === "string" && body.query.trim() ? { query: body.query.trim() } : {}),
         radiusMeters: body.radiusMeters ?? service.defaultRadiusMeters ?? 1000,
         signal: scope.signal
       });

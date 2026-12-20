@@ -93,6 +93,53 @@ test("reverse-geocode route forwards an explicit precise lookup choice", async (
   });
 });
 
+test("nearby route forwards a named-place query to the free place-search provider", async () => {
+  let received;
+  const places = {
+    defaultRadiusMeters: 1000,
+    nominatim: { async searchNearby() {} },
+    async searchNearby(input) {
+      received = input;
+      return {
+        provider: "openstreetmap",
+        category: input.query,
+        radiusMeters: input.radiusMeters,
+        results: [{
+          name: "Sukuta Market",
+          category: "market",
+          distanceMeters: 250,
+          coordinates: { latitude: 13.45, longitude: -16.58 },
+          openStreetMapUrl: "https://www.openstreetmap.org/node/42",
+          directionsUrl: "https://www.google.com/maps/dir/?api=1&destination=13.45%2C-16.58"
+        }],
+        attribution: "© OpenStreetMap contributors",
+        attributionUrl: "https://www.openstreetmap.org/copyright"
+      };
+    }
+  };
+  const timestamp = new Date().toISOString();
+  await withServer({ places }, async ({ baseUrl }) => {
+    const response = await post(`${baseUrl}/nearby`, {
+      latitude: 13.45,
+      longitude: -16.58,
+      accuracy: 10,
+      timestamp,
+      category: "places",
+      query: "Sukuta Market",
+      radiusMeters: 1000
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(received.query, "Sukuta Market");
+    assert.equal(received.radiusMeters, 1000);
+    const body = await response.json();
+    assert.equal(body.data.category, "Sukuta Market");
+    assert.equal(body.data.results[0].name, "Sukuta Market");
+    assert.equal(body.data.results[0].mapEligible, true);
+    assert.equal(body.data.attribution, "© OpenStreetMap contributors");
+  });
+});
+
 test("reverse-geocode route validates coordinates and rejects unsupported payload fields", async () => {
   let called = false;
   const geocoder = {

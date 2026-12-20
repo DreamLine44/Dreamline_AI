@@ -269,6 +269,47 @@ test("nearby results disclose provider failures when another provider returns pa
   assert.equal(result.results.length, 1);
 });
 
+test("named place searches use only rate-limited OpenStreetMap and cache fetched results", async () => {
+  const quotaCalls = [];
+  const searchInputs = [];
+  const engine = new PlacesEngine({
+    config: { geoapifyApiKey: "geoapify-test-key" },
+    quotaStore: { async consume(input) { quotaCalls.push(input); } },
+    now: () => 10_000,
+    nominatim: {
+      async searchNearby(input) {
+        searchInputs.push(input);
+        return {
+          provider: "openstreetmap",
+          category: input.query,
+          radiusMeters: input.radiusMeters,
+          retrievedAt: new Date(10_000).toISOString(),
+          results: [],
+          attribution: "© OpenStreetMap contributors",
+          attributionUrl: "https://www.openstreetmap.org/copyright"
+        };
+      }
+    }
+  });
+
+  const input = {
+    latitude: 13.45,
+    longitude: -16.58,
+    query: "  Sukuta   Market ",
+    category: "places",
+    radiusMeters: 1000
+  };
+  const first = await engine.searchNearby(input);
+  const second = await engine.searchNearby(input);
+
+  assert.equal(first.category, "Sukuta Market");
+  assert.equal(second, first);
+  assert.equal(searchInputs.length, 1);
+  assert.equal(searchInputs[0].query, "Sukuta Market");
+  assert.equal(searchInputs[0].radiusMeters, 1000);
+  assert.deepEqual(quotaCalls, [{ provider: "openstreetmap", operation: "nearby" }]);
+});
+
 test("Geoapify removes duplicate listings with different IDs at the same named location", async () => {
   const engine = new PlacesEngine({
     config: config(),

@@ -22,6 +22,12 @@ test("nearby provider limits exclude TomTom for searches within the closest kilo
   assert.deepEqual(nearbyProviderCandidates(service, 2000), ["geoapify", "tomtom"]);
 });
 
+test("named-place searches use the OpenStreetMap request limit", () => {
+  const service = { nominatim: { async searchNearby() {} } };
+  assert.deepEqual(nearbyProviderCandidates(service, 5000, "Sukuta Market"), ["openstreetmap"]);
+  assert.deepEqual(nearbyProviderCandidates(service, 5000, "  "), []);
+});
+
 test("reverse-geocoding limits account for the configured OpenStreetMap fallback", () => {
   assert.deepEqual(reverseGeocodeProviderCandidates({
     reverseProviderStatuses: [

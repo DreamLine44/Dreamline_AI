@@ -88,6 +88,73 @@ test("Nominatim approximate lookups round coordinates and do not return a street
   assert.equal(result.neighbourhood, "Sukuta");
 });
 
+test("Nominatim searches submitted place names in the bounded radius and returns OSM attribution", async () => {
+  let requestUrl;
+  let requestOptions;
+  let requestCount = 0;
+  const service = new NominatimReverseGeocodeService({
+    rateLimitState: { lastRequestAt: Number.NEGATIVE_INFINITY },
+    now: () => 10_000,
+    async fetchImpl(url, options) {
+      requestCount++;
+      requestUrl = new URL(url);
+      requestOptions = options;
+      return response([
+        {
+          place_id: 1,
+          osm_type: "node",
+          osm_id: 42,
+          name: "Sukuta Market",
+          class: "amenity",
+          type: "market",
+          lat: "13.4505",
+          lon: "-16.58",
+          display_name: "Sukuta Market, Sukuta, The Gambia"
+        },
+        {
+          place_id: 2,
+          osm_type: "node",
+          osm_id: 43,
+          name: "Far Market",
+          lat: "13.55",
+          lon: "-16.58",
+          display_name: "Far Market, The Gambia"
+        }
+      ]);
+    }
+  });
+
+  const result = await service.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    query: "Sukuta Market",
+    radiusMeters: 1000
+  });
+
+  assert.equal(requestUrl.pathname, "/search");
+  assert.equal(requestUrl.searchParams.get("q"), "Sukuta Market");
+  assert.equal(requestUrl.searchParams.get("bounded"), "1");
+  assert.equal(requestUrl.searchParams.get("format"), "jsonv2");
+  assert.equal(requestUrl.searchParams.get("limit"), "20");
+  assert.match(requestOptions.headers["User-Agent"], /^DreamLineAI\//);
+  assert.equal(result.provider, "openstreetmap");
+  assert.equal(result.category, "Sukuta Market");
+  assert.equal(result.results.length, 1);
+  assert.equal(result.results[0].name, "Sukuta Market");
+  assert.equal(result.results[0].category, "market");
+  assert.equal(result.results[0].address, "Sukuta Market, Sukuta, The Gambia");
+  assert.equal(result.results[0].openStreetMapUrl, "https://www.openstreetmap.org/node/42");
+  assert.ok(result.results[0].distanceMeters <= 1000);
+  assert.equal(result.attribution, "© OpenStreetMap contributors");
+  await assert.rejects(service.searchNearby({
+    latitude: 13.45,
+    longitude: -16.58,
+    query: "Another place",
+    radiusMeters: 1000
+  }), { code: "REVERSE_GEOCODE_RATE_LIMITED" });
+  assert.equal(requestCount, 1, "the shared OpenStreetMap request interval applies to name searches");
+});
+
 test("Nominatim rejects invalid coordinates and enforces the application request interval", async () => {
   let calls = 0;
   const rateLimitState = { lastRequestAt: 10_000 };

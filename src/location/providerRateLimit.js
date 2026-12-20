@@ -38,7 +38,10 @@ function configuredProviderIds(service, statusProperty, fallbackProperty) {
   return service?.[fallbackProperty];
 }
 
-export function nearbyProviderCandidates(service, radiusMeters) {
+export function nearbyProviderCandidates(service, radiusMeters, query) {
+  if (typeof query === "string" && query.trim()) {
+    return typeof service?.nominatim?.searchNearby === "function" ? ["openstreetmap"] : [];
+  }
   const resolved = configuredProviderIds(service, "providerStatuses", "provider");
   const providers = Array.isArray(resolved) ? resolved : resolved ? [resolved] : [];
   const radius = Number.isInteger(radiusMeters)

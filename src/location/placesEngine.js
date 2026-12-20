@@ -681,7 +681,61 @@ export class PlacesEngine {
     return this.googlePlaces.searchNearby(input);
   }
 
-  async searchNearby({ latitude, longitude, category, radiusMeters = this.defaultRadiusMeters, signal }) {
+  async #searchNearbyByName({ latitude, longitude, query, radiusMeters, signal }) {
+    if (
+      typeof query !== "string" ||
+      query.length > 100 ||
+      query.trim().length < 2 ||
+      query.trim().length > 100 ||
+      /[\u0000-\u001f\u007f]/.test(query) ||
+      !isCoordinate(latitude, longitude) ||
+      !Number.isInteger(radiusMeters) || !ALLOWED_RADII.includes(radiusMeters)
+    ) {
+      throw new AppError("Enter a place name between 2 and 100 characters and choose a valid location and radius.", 400, "INVALID_NEARBY_SEARCH");
+    }
+    if (typeof this.nominatim?.searchNearby !== "function") {
+      throw new AppError("Free place-name search is unavailable because OpenStreetMap search is disabled.", 503, "NEARBY_SEARCH_UNAVAILABLE");
+    }
+    if (signal?.aborted) {
+      throw new AppError("The nearby places search was cancelled.", 499, "REQUEST_CANCELLED");
+    }
+
+    const normalizedQuery = query.trim().replace(/\s+/g, " ");
+    const cacheKey = JSON.stringify([
+      "nearby-name",
+      normalizedQuery.toLocaleLowerCase(),
+      Number(latitude.toFixed(5)),
+      Number(longitude.toFixed(5)),
+      radiusMeters
+    ]);
+    const cached = this.#cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const deadline = this.now() + this.totalTimeoutMs;
+    await this.quotaStore?.consume({ provider: "openstreetmap", operation: "nearby" });
+    const remainingMs = deadline - this.now();
+    if (remainingMs <= 0) {
+      throw new AppError("Location providers exceeded the total lookup time budget.", 504, "LOCATION_LOOKUP_TIMEOUT");
+    }
+    const result = await this.nominatim.searchNearby({
+      latitude,
+      longitude,
+      query: normalizedQuery,
+      radiusMeters,
+      signal,
+      timeoutMs: Math.min(this.timeoutMs, remainingMs)
+    });
+    this.#cacheSet(cacheKey, result);
+    return result;
+  }
+
+  async searchNearby({ latitude, longitude, category, query, radiusMeters = this.defaultRadiusMeters, signal }) {
+    if (query !== undefined && typeof query !== "string") {
+      throw new AppError("Place-name queries must be text.", 400, "INVALID_NEARBY_SEARCH");
+    }
+    if (typeof query === "string" && query.trim()) {
+      return this.#searchNearbyByName({ latitude, longitude, query, radiusMeters, signal });
+    }
     if (
       !Object.hasOwn(PLACE_CATEGORIES, category) ||
       !isCoordinate(latitude, longitude) ||

@@ -112,7 +112,7 @@ test("OpenStreetMap fallback has a shared daily request cap", async () => {
 
   await quota.consume({ provider: "openstreetmap", operation: "reverse" });
   await assert.rejects(
-    quota.consume({ provider: "openstreetmap", operation: "reverse" }),
+    quota.consume({ provider: "openstreetmap", operation: "nearby" }),
     { code: "LOCATION_PROVIDER_QUOTA_EXHAUSTED" }
   );
 });
