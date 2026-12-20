@@ -280,7 +280,7 @@ function locationFromParts(parts, { provider, precise, countryCode = null, latit
   const street = road
     ? [houseNumber, road].filter(Boolean).join(" ")
     : null;
-  const neighbourhood = precise ? cleanText(parts.neighbourhood) : null;
+  const neighbourhood = cleanText(parts.neighbourhood);
   const label = [...new Set([street, neighbourhood, locality, administrativeArea, region, country].filter(Boolean))].join(", ");
   if (!label) return null;
   const plusCode = encodePlusCode(latitude, longitude);
@@ -811,7 +811,7 @@ export class PlacesEngine {
       lon: String(precise ? longitude : Number(longitude.toFixed(3))),
       format: "json",
       limit: "1",
-      ...(precise ? { type: "street" } : { type: "city" }),
+      ...(precise ? { type: "street" } : {}),
       apiKey: this.config.geoapifyApiKey
     }).toString();
     return normalizeGeoapifyLocation(await this.#fetchJson("geoapify", url.href, {

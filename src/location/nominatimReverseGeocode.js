@@ -31,7 +31,7 @@ function normalizeLocation(payload, precise, latitude, longitude) {
   const street = road
     ? [houseNumber, road].filter(Boolean).join(" ")
     : null;
-  const neighbourhood = precise ? safePart(address.neighbourhood ?? address.suburb ?? address.quarter) : null;
+  const neighbourhood = safePart(address.neighbourhood ?? address.suburb ?? address.quarter);
   const countryCode = typeof address.country_code === "string" && /^[a-z]{2}$/i.test(address.country_code)
     ? address.country_code.toUpperCase()
     : null;

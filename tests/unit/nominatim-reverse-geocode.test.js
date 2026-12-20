@@ -62,7 +62,14 @@ test("Nominatim approximate lookups round coordinates and do not return a street
     now: () => 10_000,
     async fetchImpl(url) {
       requestUrl = new URL(url);
-      return response({ address: { road: "Main Road", state: "West Coast Region", country: "The Gambia" } });
+      return response({
+        address: {
+          road: "Main Road",
+          neighbourhood: "Sukuta",
+          state: "West Coast Region",
+          country: "The Gambia"
+        }
+      });
     }
   });
 
@@ -77,7 +84,8 @@ test("Nominatim approximate lookups round coordinates and do not return a street
   assert.equal(requestUrl.searchParams.get("zoom"), "14");
   assert.equal(result.precision, "area");
   assert.equal(result.street, undefined);
-  assert.equal(result.label, "West Coast Region, The Gambia");
+  assert.equal(result.label, "Sukuta, West Coast Region, The Gambia");
+  assert.equal(result.neighbourhood, "Sukuta");
 });
 
 test("Nominatim rejects invalid coordinates and enforces the application request interval", async () => {

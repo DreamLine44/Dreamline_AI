@@ -514,6 +514,40 @@ test("LocationIQ is only used for nearby search after explicit entitlement opt-i
   assert.equal(result.provider, "locationiq");
 });
 
+test("approximate Geoapify reverse geocoding returns neighborhood names without street details", async () => {
+  let requestUrl;
+  const engine = new PlacesEngine({
+    config: config({ geoapifyApiKey: "geoapify-test-key", locationIqApiKey: "" }),
+    fetchImpl: async (url) => {
+      requestUrl = new URL(url);
+      return Response.json({
+        results: [{
+          suburb: "Sukuta",
+          city: "Busumbala",
+          county: "Kombo North",
+          state: "West Coast",
+          country: "The Gambia",
+          country_code: "gm"
+        }]
+      });
+    }
+  });
+
+  const result = await engine.reverseGeocode({
+    latitude: 13.45001,
+    longitude: -16.58001,
+    precise: false
+  });
+
+  assert.equal(requestUrl.searchParams.get("type"), null);
+  assert.equal(requestUrl.searchParams.get("lat"), "13.45");
+  assert.equal(requestUrl.searchParams.get("lon"), "-16.58");
+  assert.equal(result.label, "Sukuta, Busumbala, Kombo North, West Coast, The Gambia");
+  assert.equal(result.neighbourhood, "Sukuta");
+  assert.equal(result.street, undefined);
+  assert.equal(result.houseNumber, undefined);
+});
+
 test("precise reverse geocoding prefers richer LocationIQ data and checks other configured sources", async () => {
   const calls = [];
   const engine = new PlacesEngine({
@@ -809,7 +843,7 @@ test("non-precise cache hit recomputes the Plus Code for the requested coordinat
       calls++;
       return Response.json({
         address: {
-          suburb: "Busumbala",
+          suburb: "Sukuta",
           city: "Busumbala",
           country: "The Gambia",
           country_code: "gm"
@@ -820,6 +854,8 @@ test("non-precise cache hit recomputes the Plus Code for the requested coordinat
   const first = await engine.reverseGeocode({ latitude: 13.45001, longitude: -16.58001, precise: false });
   const second = await engine.reverseGeocode({ latitude: 13.45049, longitude: -16.58049, precise: false });
   assert.equal(calls, 1, "both coordinates round to the same non-precise cache cell");
+  assert.equal(first.label, "Sukuta, Busumbala, The Gambia");
+  assert.equal(first.neighbourhood, "Sukuta");
   assert.equal(first.label, second.label);
   assert.notEqual(first.plusCode, second.plusCode);
   assert.equal(second.plusCode, encodePlusCode(13.45049, -16.58049));
